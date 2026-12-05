@@ -1,0 +1,31 @@
+{
+  "format": 2,
+  "id": "rac2-model-swap-framework",
+  "name": "Model Swap Framework",
+  "version": "2.1.21",
+  "author": "Slim Cognito",
+  "description": "Import skins and armors from UYA, swap between looks you own at Cosmetics Stations, swap wrenches at your ship, buy armor in arena menus and even use Carbonox and Infernox without helmets!",
+  "license": "MIT",
+  "type": "native",
+  "api": "1.16",
+  "games": {
+    "rac2": [
+      "ntsc",
+      "ntsc2",
+      "pal"
+    ]
+  },
+  "plugin": {
+    "windows-x86_64": "lib/windows-x86_64/model_swap.dll"
+  },
+  "hooks": [
+    "rac2.text.by_id",
+    "rac2.player.take_damage",
+    "rac2.player.approach_speed",
+    "rac2.armor_vendor.build_list",
+    "rac2.armor_vendor.buy",
+    "rac2.vendor.preview"
+  ],
+  "multiplayer": "solo",
+  "assets": "assets"
+}

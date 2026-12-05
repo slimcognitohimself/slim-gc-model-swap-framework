@@ -1,0 +1,278 @@
+/* Model Swap Framework: files inside the mod's own folder (its assets, its workspace). Nothing outside the
+ * mod's folder is ever opened, but its OpenRAC data folder (the book of saves). The folder is the one the mod's library is in, two levels up
+ * (<mod>/lib/<platform>/<library>), so it works wherever the launcher installed the mod.
+ * Paths given to these functions are relative to the mod's folder, with '/', ASCII. Only files the
+ * mod placed itself are ever deleted. */
+#ifndef ARMOR_OVERHAUL_MOD_FILES_H
+#define ARMOR_OVERHAUL_MOD_FILES_H
+/* POSIX: include this (or define _GNU_SOURCE) before any system header, for dladdr. */
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define MF_PATH_MAX 1024
+
+#ifdef _WIN32
+/* kernel32, declared here so the build needs no Windows headers (and none of the C runtime). */
+typedef uint16_t mf_char;
+__declspec(dllimport) int __stdcall GetModuleHandleExW(unsigned long flags, const void* name, void** module);
+__declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(void* module, mf_char* out, unsigned long size);
+__declspec(dllimport) int __stdcall CreateDirectoryW(const mf_char* path, void* security);
+__declspec(dllimport) int __stdcall CopyFileW(const mf_char* from, const mf_char* to, int fail_if_exists);
+__declspec(dllimport) int __stdcall DeleteFileW(const mf_char* path);
+__declspec(dllimport) unsigned long __stdcall GetFileAttributesW(const mf_char* path);
+__declspec(dllimport) void* __stdcall CreateFileW(const mf_char* path, unsigned long access, unsigned long share,
+                                                  void* security, unsigned long creation, unsigned long flags,
+                                                  void* template_file);
+__declspec(dllimport) int __stdcall WriteFile(void* file, const void* data, unsigned long size, unsigned long* written,
+                                              void* overlapped);
+__declspec(dllimport) int __stdcall CloseHandle(void* handle);
+__declspec(dllimport) int __stdcall ReadFile(void* file, void* data, unsigned long size, unsigned long* read,
+                                             void* overlapped);
+__declspec(dllimport) int __stdcall RemoveDirectoryW(const mf_char* path);
+__declspec(dllimport) int __stdcall CreateHardLinkW(const mf_char* link, const mf_char* existing, void* security);
+typedef struct { /* STARTUPINFOW */
+    uint32_t cb;
+    void* reserved;
+    mf_char *desktop, *title;
+    uint32_t x, y, x_size, y_size, x_chars, y_chars, fill, flags;
+    uint16_t show, reserved2;
+    void *reserved3, *std_in, *std_out, *std_err;
+} mf_startup;
+typedef struct { void *process, *thread; uint32_t process_id, thread_id; } mf_process; /* PROCESS_INFORMATION */
+__declspec(dllimport) int __stdcall CreateProcessW(const mf_char* app, mf_char* command, void* process_security,
+                                                   void* thread_security, int inherit, unsigned long flags,
+                                                   void* environment, const mf_char* folder, mf_startup* startup,
+                                                   mf_process* info);
+#define MF_SEP '\\'
+#else
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+typedef char mf_char;
+#define MF_SEP '/'
+#endif
+
+static mf_char g_mf_root[MF_PATH_MAX]; /* the mod's folder, ending in a separator */
+static int g_mf_root_len;
+
+/* Finds the mod's folder. Returns 1, or 0 when it can't. */
+static int mf_init(void) {
+    int n, ups = 0;
+#ifdef _WIN32
+    void* self = 0;
+    /* FROM_ADDRESS (4) | UNCHANGED_REFCOUNT (2): the library this function is in. */
+    if (!GetModuleHandleExW(6, (const void*)&mf_init, &self)) return 0;
+    n = (int)GetModuleFileNameW(self, g_mf_root, MF_PATH_MAX);
+    if (n <= 0 || n >= MF_PATH_MAX - 1) return 0;
+#else
+    Dl_info info;
+    const char* p;
+    if (!dladdr((const void*)&mf_init, &info) || !info.dli_fname) return 0;
+    for (n = 0, p = info.dli_fname; p[n] && n < MF_PATH_MAX - 1; n++) g_mf_root[n] = p[n];
+    if (p[n]) return 0;
+#endif
+    /* Drop the library's name, its platform folder and lib/. */
+    while (n > 0 && ups < 3) {
+        n--;
+        if (g_mf_root[n] == '/' || g_mf_root[n] == '\\') ups++;
+    }
+    if (ups < 3) return 0;
+    g_mf_root[++n] = 0; /* keep the separator */
+    g_mf_root_len = n;
+    return 1;
+}
+
+/* The full path of `rel` into `out`. Returns 0 when it doesn't fit. */
+static int mf_path(const char* rel, mf_char* out) {
+    int i = 0, k;
+    if (!g_mf_root_len) return 0;
+    if (rel[0] != '/' && !(rel[0] && rel[1] == ':')) /* an absolute path (the mod's data folder) as it is */
+        for (k = 0; k < g_mf_root_len; k++) out[i++] = g_mf_root[k];
+    for (k = 0; rel[k]; k++) {
+        if (i >= MF_PATH_MAX - 1) return 0;
+        out[i++] = (mf_char)(rel[k] == '/' ? MF_SEP : (unsigned char)rel[k]);
+    }
+    out[i] = 0;
+    return 1;
+}
+
+static int mf_exists(const char* rel) {
+    mf_char p[MF_PATH_MAX];
+    if (!mf_path(rel, p)) return 0;
+#ifdef _WIN32
+    return GetFileAttributesW(p) != 0xFFFFFFFFul;
+#else
+    {
+        struct stat st;
+        return stat(p, &st) == 0;
+    }
+#endif
+}
+
+/* Makes the folder `rel` (its parents must exist). Returns 1 when it is there. */
+static int mf_mkdir(const char* rel) {
+    mf_char p[MF_PATH_MAX];
+    if (!mf_path(rel, p)) return 0;
+#ifdef _WIN32
+    CreateDirectoryW(p, 0);
+#else
+    mkdir(p, 0755);
+#endif
+    return mf_exists(rel);
+}
+
+static int mf_delete(const char* rel) {
+    mf_char p[MF_PATH_MAX];
+    if (!mf_path(rel, p)) return 0;
+#ifdef _WIN32
+    return DeleteFileW(p) != 0;
+#else
+    return unlink(p) == 0;
+#endif
+}
+
+/* Removes the (empty) folder `rel`. Returns 1 on success. */
+static int mf_rmdir(const char* rel) {
+    mf_char p[MF_PATH_MAX];
+    if (!mf_path(rel, p)) return 0;
+#ifdef _WIN32
+    return RemoveDirectoryW(p) != 0;
+#else
+    return rmdir(p) == 0;
+#endif
+}
+
+/* Writes `size` bytes as the file `rel`, replacing it. Returns 1 on success. */
+static int mf_write(const char* rel, const void* data, size_t size) {
+    mf_char p[MF_PATH_MAX];
+    if (!mf_path(rel, p)) return 0;
+#ifdef _WIN32
+    {
+        /* GENERIC_WRITE, no sharing, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL */
+        void* f = CreateFileW(p, 0x40000000ul, 0, 0, 2, 0x80, 0);
+        unsigned long done = 0;
+        int ok;
+        if (f == (void*)(intptr_t)-1) return 0;
+        ok = WriteFile(f, data, (unsigned long)size, &done, 0) && done == size;
+        CloseHandle(f);
+        return ok;
+    }
+#else
+    {
+        int f = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        const char* d = (const char*)data;
+        size_t left = size;
+        if (f < 0) return 0;
+        while (left) {
+            ssize_t w = write(f, d, left);
+            if (w <= 0) break;
+            d += w;
+            left -= (size_t)w;
+        }
+        close(f);
+        return left == 0;
+    }
+#endif
+}
+
+/* Copies the file `from` to `to` (replacing it). Returns 1 on success. */
+static int mf_copy(const char* from, const char* to) {
+    mf_char a[MF_PATH_MAX], b[MF_PATH_MAX];
+    if (!mf_path(from, a) || !mf_path(to, b)) return 0;
+#ifdef _WIN32
+    return CopyFileW(a, b, 0) != 0;
+#else
+    {
+        char buf[16384];
+        int in = open(a, O_RDONLY), out, ok = 1;
+        ssize_t r;
+        if (in < 0) return 0;
+        out = open(b, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (out < 0) {
+            close(in);
+            return 0;
+        }
+        while ((r = read(in, buf, sizeof buf)) > 0)
+            if (write(out, buf, (size_t)r) != r) { ok = 0; break; }
+        if (r < 0) ok = 0;
+        close(in);
+        close(out);
+        return ok;
+    }
+#endif
+}
+
+/* Reads up to `max` bytes of the file `rel` into `out`. Returns how many, -1 when it can't be read. */
+static int mf_read(const char* rel, void* out, size_t max) {
+    mf_char p[MF_PATH_MAX];
+    if (!mf_path(rel, p)) return -1;
+#ifdef _WIN32
+    {
+        /* GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL */
+        void* f = CreateFileW(p, 0x80000000ul, 1, 0, 3, 0x80, 0);
+        unsigned long done = 0;
+        int ok;
+        if (f == (void*)(intptr_t)-1) return -1;
+        ok = ReadFile(f, out, (unsigned long)max, &done, 0);
+        CloseHandle(f);
+        return ok ? (int)done : -1;
+    }
+#else
+    {
+        int f = open(p, O_RDONLY);
+        ssize_t r, got = 0;
+        if (f < 0) return -1;
+        while ((size_t)got < max && (r = read(f, (char*)out + got, max - (size_t)got)) > 0) got += r;
+        close(f);
+        return (int)got;
+    }
+#endif
+}
+
+/* Puts `from` at `to` as a hard link (one copy on disk; NTFS, or any POSIX file system), else as a
+ * copy. Returns 1 on success. */
+static int mf_link(const char* from, const char* to) {
+    mf_char a[MF_PATH_MAX], b[MF_PATH_MAX];
+    if (!mf_path(from, a) || !mf_path(to, b)) return 0;
+#ifdef _WIN32
+    if (CreateHardLinkW(b, a, 0)) return 1;
+#else
+    if (link(a, b) == 0) return 1;
+#endif
+    return mf_copy(from, to);
+}
+
+/* Opens a batch file of the mod's folder (`rel`, in `folder_rel`) in a console window of its own, with
+ * `args`; the mod doesn't wait for it. Windows only (0 elsewhere). Returns 1 when it started. */
+static int mf_open_tool(const char* folder_rel, const char* rel, const char* args) {
+#ifdef _WIN32
+    static mf_char folder[MF_PATH_MAX], file[MF_PATH_MAX], command[MF_PATH_MAX + 64];
+    static const char head[] = "cmd.exe /c \"\"";
+    mf_startup si;
+    mf_process pi;
+    int n = 0, k;
+    char* z = (char*)&si;
+    if (!mf_path(folder_rel, folder) || !mf_path(rel, file) || GetFileAttributesW(file) == 0xFFFFFFFFu) return 0;
+    for (k = 0; k < (int)sizeof si; k++) z[k] = 0;
+    si.cb = sizeof si;
+    for (k = 0; head[k]; k++) command[n++] = (mf_char)head[k];
+    for (k = 0; file[k] && n < MF_PATH_MAX; k++) command[n++] = file[k];
+    command[n++] = '"';
+    for (k = 0; args[k] && n < MF_PATH_MAX + 60; k++) command[n++] = (mf_char)args[k];
+    command[n++] = '"';
+    command[n] = 0;
+    if (!CreateProcessW(0, command, 0, 0, 0, 0x10 /* CREATE_NEW_CONSOLE */, 0, folder, &si, &pi)) return 0;
+    CloseHandle(pi.thread);
+    CloseHandle(pi.process);
+    return 1;
+#else
+    (void)folder_rel;
+    (void)rel;
+    (void)args;
+    return 0;
+#endif
+}
+
+#endif

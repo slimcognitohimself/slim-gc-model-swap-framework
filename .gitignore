@@ -1,0 +1,16 @@
+/build/
+/dist/
+/.sdk/
+/lib/
+__pycache__/
+.DS_Store
+
+# Written on the player's computer (the mod, Import Looks), never part of the repository
+/assets/level_*/
+/imports/
+openrac-path.txt
+uya-iso.txt
+Model Swap Imports/
+
+# Written on the player's computer by the mod
+/saves.bin
