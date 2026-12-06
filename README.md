@@ -8,6 +8,8 @@ and wear any armor equal to or weaker than your own with any protection level an
 Swap your wrench at your ship (This mod makes Wrench Swap obsolete and is more stable)
 Buy armor from the Maktar Resort and Joba arena menus!
 
+* NOT COMPATIBLE WITH WRENCH SWAP - WRENCH SWAP 2.0 IS INCLUDED IN THIS MOD
+
 ## In the game
 
 ### Cosmetics Stations
