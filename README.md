@@ -1,5 +1,26 @@
 # Model Swap Framework
 
+IMPORTANT - PLEASE READ
+
+NOT COMPATIBLE WITH WRENCH SWAP - WRENCH SWAP 2.0 IS INCLUDED IN THIS MOD
+
+THIS MOD RUNS A .BAT CALLED 'IMPORT LOOKS' UPON YOUR FIRST LAUNCH OF RATCHET AND CLANK 2 AFTER INSTALL. 
+THIS IS SAFE AND VERIFIED AND IS REQUIRED FOR ANY ALTERNATIVE LOOKS AND UYA SKINS TO BE ADDED.
+THE MOD IS SAFE TO USE WITHOUT THIS TOOL BUT THE SKINS WILL NOT BE ADDED. 
+(WRENCH SWAP 2.0 AND COSMETICS STATIONS WILL STILL WORK BUT WITH MORE LIMITED FUNCTIONALITY.)
+
+WHEN FIRST LAUNCHING THE GAME AFTER INSTALL,
+FOLLOW THESE INSTRUCTIONS:
+- Locate and select your Ratchet and Clank: Up Your Arsenal .iso in the prompt window
+- Deselect any looks options you do not want added. All are selected by default and armors are tagged.
+- Press Enter to move to the next step. (If you want all the armors and looks, you can press Enter as soon as you see the list of looks.)
+- Read the next options carefully and use y for yes or n for no, then Enter
+- When the Import Looks tool has completed it will tell you to press Enter to close the tool and then to restart your game
+- Once this is done and you restart your game, please make note of any issues you might have and
+let me know by posting as much information as you can, along with your OpenRAC log for that session,
+at https://discord.com/channels/1552943308412686476/1574939175029838096
+
+
 Import the Armors and cheats menu skins from Up Your Arsenal into Going Commando, Armors added to the 
 Armor Vendors throughout the game with their UYA descriptions, with armor ratings and prices to match
 the game's balancing instead of being straight copies of the GC armors!
@@ -7,8 +28,6 @@ Swap between looks you own at Cosmetics Stations, where you can find alternate l
 and wear any armor equal to or weaker than your own with any protection level and any helmet!
 Swap your wrench at your ship (This mod makes Wrench Swap obsolete and is more stable)
 Buy armor from the Maktar Resort and Joba arena menus!
-
-* NOT COMPATIBLE WITH WRENCH SWAP - WRENCH SWAP 2.0 IS INCLUDED IN THIS MOD
 
 ## In the game
 
