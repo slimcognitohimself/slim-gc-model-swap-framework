@@ -38,8 +38,8 @@
 #include "mod_files.h"
 #include "wrench.h"
 
-OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "2.1.21")
-#define VERSION_LINE "Model Swap Framework 2.1.21 loaded"
+OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "2.1.22")
+#define VERSION_LINE "Model Swap Framework 2.1.22 loaded"
 
 /* Each disc's addresses (picked at load by api->version). Fixed: the same in every level. */
 typedef struct {

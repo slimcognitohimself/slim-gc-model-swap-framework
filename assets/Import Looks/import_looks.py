@@ -83,11 +83,13 @@ def find_mod(given):
     return None
 
 
-def find_port(given):
-    """A level folder of the port's extracted Going Commando with Ratchet's looks and his helmet."""
+def find_port(given, mod=None):
+    """A level folder of the port's extracted Going Commando with Ratchet's looks and his helmet: given,
+    beside the mod (its data folder's port/, wherever OpenRAC is set up), else in the usual OpenRAC folder."""
     need = GC_LOOKS + ["moby_1290"]
-    roots = [Path(given)] if given else [Path(p) for p in glob.glob(
-        str(Path(os.path.expanduser("~")) / "OpenRAC" / "*" / "rac2" / "data" / "port" / "*"))]
+    places = [str(mod.parent.parent / "port" / "*")] if mod else []
+    places.append(str(Path(os.path.expanduser("~")) / "OpenRAC" / "*" / "rac2" / "data" / "port" / "*"))
+    roots = [Path(given)] if given else [Path(p) for place in places for p in sorted(glob.glob(place))]
     for root in roots:
         for level in sorted(glob.glob(str(root / "level_*"))):
             if all(Path(level, "mobys", n + ".glb").is_file() for n in need):
@@ -550,7 +552,7 @@ def game_looks(port, out, cat):
 
 def run(args, picks, log):
     mod = find_mod(args.mod)
-    port = find_port(args.port)
+    port = find_port(args.port, mod)
     if port is None:
         raise RuntimeError("OpenRAC's extracted Going Commando was not found (play it once with OpenRAC first).")
     target = (mod / "imports") if mod else (HERE / "Model Swap Imports" / "imports")
