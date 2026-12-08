@@ -38,8 +38,8 @@
 #include "mod_files.h"
 #include "wrench.h"
 
-OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "2.1.22")
-#define VERSION_LINE "Model Swap Framework 2.1.22 loaded"
+OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "2.1.24")
+#define VERSION_LINE "Model Swap Framework 2.1.24 loaded"
 
 /* Each disc's addresses (picked at load by api->version). Fixed: the same in every level. */
 typedef struct {
@@ -1715,6 +1715,8 @@ OPENRAC_MOD_EXPORT int openrac_mod_load(const openrac_api* api, openrac_mod* mod
     } else {
         api->log(mod, OPENRAC_LOG_INFO, PLATFORM_NAME ": the mod's folder found");
         alt_install();
+        /* Import Looks.bat runs OpenRAC's own Python: the OpenRAC folder running this game is noted for it. */
+        mf_note_openrac("assets/Import Looks/openrac-path.txt");
         /* No imports yet: Import Looks opens on its own (assets/Import Looks: the assets folder is what a
          * release carries besides the library); its last words ask the player to restart the game. */
         if (!mf_exists("imports/catalogue.txt") &&

@@ -672,7 +672,9 @@ def main():
     ap.add_argument("--iso-folder")
     ap.add_argument("--from-game", action="store_true")  # opened by the mod as the game started
     args = ap.parse_args()
-    editor = Path(args.openrac) / "editor"
+    # OpenRAC's disc readers: extractor/ (older builds: editor/; an update can leave an old editor/ behind)
+    editor = next((Path(args.openrac) / d for d in ("extractor", "editor")
+                   if (Path(args.openrac) / d / "level.py").is_file()), Path(args.openrac) / "editor")
     sys.path.insert(0, str(editor))
     os.chdir(editor)
     args.discs = find_discs(args.iso_folder)

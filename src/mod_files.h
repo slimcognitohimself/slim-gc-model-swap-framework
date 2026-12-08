@@ -31,6 +31,9 @@ __declspec(dllimport) int __stdcall ReadFile(void* file, void* data, unsigned lo
                                              void* overlapped);
 __declspec(dllimport) int __stdcall RemoveDirectoryW(const mf_char* path);
 __declspec(dllimport) int __stdcall CreateHardLinkW(const mf_char* link, const mf_char* existing, void* security);
+__declspec(dllimport) int __stdcall WideCharToMultiByte(unsigned cp, unsigned long flags, const mf_char* wide,
+                                                       int wide_len, char* out, int out_size, const char* fallback,
+                                                       int* used);
 typedef struct { /* STARTUPINFOW */
     uint32_t cb;
     void* reserved;
@@ -242,6 +245,41 @@ static int mf_link(const char* from, const char* to) {
     if (link(a, b) == 0) return 1;
 #endif
     return mf_copy(from, to);
+}
+
+/* Writes the OpenRAC folder running the game (the first folder above the game's program that holds
+ * python\python.exe) to `rel`, in the console's code page, for a batch file's `set /p`. Windows only.
+ * Returns 1 when the file holds it. */
+static int mf_note_openrac(const char* rel) {
+#ifdef _WIN32
+    static const char tail[] = "python\\python.exe";
+    mf_char p[MF_PATH_MAX];
+    char line[MF_PATH_MAX * 2], old[MF_PATH_MAX * 2];
+    int n = (int)GetModuleFileNameW(0, p, MF_PATH_MAX), k, len;
+    unsigned long at;
+    if (n <= 0 || n >= MF_PATH_MAX - 1) return 0;
+    for (;;) {
+        while (n > 0 && p[n - 1] != '\\' && p[n - 1] != '/') n--; /* to the parent, with its separator */
+        if (n <= 0 || n + (int)sizeof tail > MF_PATH_MAX) return 0;
+        for (k = 0; k < (int)sizeof tail; k++) p[n + k] = (mf_char)tail[k];
+        at = GetFileAttributesW(p);
+        if (at != 0xFFFFFFFFu && !(at & 0x10)) break; /* a file, not a folder */
+        n--;
+    }
+    /* CP_OEMCP (1): the code page cmd.exe reads the file in. */
+    len = WideCharToMultiByte(1, 0, p, n - 1, line, (int)sizeof line - 2, 0, 0);
+    if (len <= 0) return 0;
+    line[len++] = '\r';
+    line[len++] = '\n';
+    if (mf_read(rel, old, sizeof old) == len) {
+        for (k = 0; k < len && old[k] == line[k]; k++) {}
+        if (k == len) return 1;
+    }
+    return mf_write(rel, line, (size_t)len);
+#else
+    (void)rel;
+    return 0;
+#endif
 }
 
 /* Opens a batch file of the mod's folder (`rel`, in `folder_rel`) in a console window of its own, with
