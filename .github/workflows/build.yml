@@ -80,15 +80,8 @@ jobs:
             os: ubuntu-22.04
           - name: linux-aarch64
             os: ubuntu-24.04-arm
-          # Apple silicon, and Intel cross-built on the same runner (one architecture per build).
-          - name: macos-arm64
-            os: macos-15
-            configure: -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
-          - name: macos-x86_64
-            os: macos-15
-            configure: -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
-            # An Intel build's tests cannot run on an Apple silicon runner without Rosetta.
-            skip_tests: true
+          # No macOS builds: this account's macOS jobs are never given a runner (the SDK template's
+          # macos-arm64 / macos-x86_64 entries, on macos-15, can be put back once they are).
           # Android (OpenRAC's app, arm64): the runner's NDK, cross-built, no test run here.
           - name: android-arm64
             os: ubuntu-24.04
