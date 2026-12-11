@@ -38,8 +38,8 @@
 #include "mod_files.h"
 #include "wrench.h"
 
-OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "2.1.24")
-#define VERSION_LINE "Model Swap Framework 2.1.24 loaded"
+OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "2.1.25")
+#define VERSION_LINE "Model Swap Framework 2.1.25 loaded"
 
 /* Each disc's addresses (picked at load by api->version). Fixed: the same in every level. */
 typedef struct {
@@ -957,25 +957,21 @@ static int helmet_for(const look_entry* e, int menu, int c) {
  * checked against what OpenRAC lists for it), which the game sets once when it makes it. */
 #define HERO_STATE (D == &DISCS[2] ? 0x189EA0u : 0x189E20u)
 static float g_helmet_scale;
-static int g_helmet_checked, g_helmet_ok;
+static int g_helmet_told;
+/* The helmet Ratchet's record names: a class 1290 moby whose scale (+0x2C) is 0 (hidden) or a helmet's.
+ * Checked on its own: the level's moby list stops at 1024, and on big levels (Maktar, Boldan) the
+ * helmet is past it (2.1.24 found it there never, and left the helmet alone all session). */
 static uint32_t helmet_moby(void) {
     uint32_t p = rd32(HERO_STATE + 0x12C0u);
-    if (!in_ram(p) || (rd8(p + 0xAA) | (rd8(p + 0xAB) << 8)) != 1290) return 0;
-    if (!g_helmet_checked && g_api->moby_list) { /* is +0x2C its scale? */
-        static openrac_moby list[1024];
-        int i, n;
-        for (i = 0; i < 1024; i++) list[i].size = sizeof(openrac_moby);
-        n = g_api->moby_list(list, 1024);
-        for (i = 0; i < n && i < 1024; i++)
-            if (list[i].oclass == 1290 && list[i].scale > 0.05f) {
-                float d = list[i].scale - rdf(p + 0x2C);
-                g_helmet_ok = d < 0.0001f && d > -0.0001f;
-                g_helmet_checked = 1;
-                LOG(g_helmet_ok ? "the game's helmet found: Helmet controls it" : "the game's helmet's scale not where expected: left alone");
-                break;
-            }
+    float sc;
+    if (!in_ram(p) || rd16(p + 0xAA) != 1290) return 0;
+    sc = rdf(p + 0x2C);
+    if (sc != 0.0f && !(sc >= 0.05f && sc <= 0.5f)) return 0;
+    if (!g_helmet_told) {
+        g_helmet_told = 1;
+        LOG("the game's helmet found: Helmet controls it");
     }
-    return g_helmet_ok ? p : 0;
+    return p;
 }
 
 /* --- tiers going on sale (Armor Progression) ----------------------------------------------------- */
@@ -1275,7 +1271,7 @@ static int g_helmet_hide = -1;
 static void keep_helmet(int hide) {
     uint32_t helmet = helmet_moby();
     float sc;
-    if (!helmet) return;
+    if (hide < 0 || !helmet) return; /* left alone, or none */
     sc = rdf(helmet + 0x2C);
     if (sc > 0.05f && sc < 0.5f) g_helmet_scale = sc;
     if (!hide && sc == 0.0f && g_helmet_scale > 0.0f) wrf(helmet + 0x2C, g_helmet_scale);
@@ -1438,11 +1434,17 @@ static void on_frame(void* user) {
             }
         }
     }
-    if (level < 0) return;
+    if (level < 0) { /* between levels: the helmet as chosen */
+        if (rd8(A_HERO_CHAR) == 0) keep_helmet(g_helmet_hide);
+        return;
+    }
     if (!g_damage_at && (g_damage_at = find_damage_table()) != 0)
         logf_(OPENRAC_LOG_INFO, "damage table found in this level (+", (int)(g_damage_at - (A_MAP & ~0xFFu)), ")");
     mode = (int32_t)rd32(A_GAME_MODE);
-    if (mode == 6) return;
+    if (mode == 6) { /* loading, and a landing's scene: the game makes its helmet again, kept as chosen */
+        if (rd8(A_HERO_CHAR) == 0) keep_helmet(g_helmet_hide);
+        return;
+    }
     if (g_recheck && mode == 0) { /* a level or save loaded: its tiers */
         g_recheck = 0;
         if (!g_caught_up) catch_up();
