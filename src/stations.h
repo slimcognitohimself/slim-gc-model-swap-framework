@@ -21,7 +21,7 @@
 #define WRENCH_LENGTH 7.0f /* the preview's wrench, in Ratchet's model units (he is about 9.7 tall) */
 #define FACE_VENDOR 99.0f  /* a place's facing: the level's own vendor's (plus what is over 99) */
 
-enum { SESS_NONE, SESS_LOOK, SESS_PROT, SESS_HELM, SESS_WRENCH, SESS_DMG };
+enum { SESS_NONE, SESS_LOOK, SESS_PROT, SESS_HELM, SESS_FEET, SESS_WRENCH, SESS_DMG };
 typedef struct { const look_entry* e; int c; int v; int armor; } srow; /* v: protection, helmet or wrench */
 static srow g_srows[SROWS_MAX];
 static int g_srow_n, g_sess, g_sess_wait, g_sess_written;
@@ -183,13 +183,14 @@ static void beam_green(void) {
 typedef void (*moby_update_fn)(uint32_t moby);
 
 /* The station runs as the game's vendor would, but by the mod: its update is out of the game's list (moby
- * +0x64 cleared) and the mod runs it inside the game's tick, from the hero's update (Hero_ApproachSpeed,
+ * +0x64 cleared) and the mod runs it inside the game's tick, from the hero's update (Hero_Update,
  * after the mobys' updates and before the picture is drawn), so the beam it asks for (a draw callback, a
  * list the game empties as its mobys' updates start) is drawn, and what it sets is the mod's to change before
  * the picture: its screens green (moby +0x78; 0xBBGGRR as the game's 0x20100 blue and 0x101 yellow, with its
  * pulse), its logo's lettering green, and its mode 2 for the beam (whose mode-2 colours are made green). It
  * runs in mode 0 while far (state 1: coming near marks the planet's vendor seen; mode 2 would mark an armor
  * vendor), and mode 2 near (its prompt and menu the armor vendor's). */
+#include "vendor_pace.h"
 static uint32_t g_st_ran = 0xFFFFFFFFu, g_st_tick; /* the tick they last ran in, this tick (on_frame counts them) */
 static float g_st_pulse;
 
@@ -224,11 +225,18 @@ static void stations_run(void) {
     }
 }
 
-static openrac_rac2_Hero_ApproachSpeed g_speed_original;
-static int g_speed_hooked;
+/* 2.1.26: from the hero's whole update (Hero_Update): Hero_ApproachSpeed is called only while he is on
+ * the ground, so the stations' beams went in a jump (the user, 13 Dec). The same place in the tick. */
+static openrac_rac2_Hero_Update g_speed_original;
 
-static void approach_speed(float up, float down) {
-    g_speed_original(up, down);
+/* His foot pieces (model_swap.c g_feet_armor): the game's armor number reads 4 (none made, as with
+ * Carbonox) or 3 (made, also with Carbonox) for his update only, and is the game's own again before
+ * anything else runs: saves, vendors and menus only ever see the game's. */
+static void approach_speed(void) {
+    int was = rd16(A_ARMOR), set = g_feet_armor && rd8(A_HERO_CHAR) == 0 && was >= 0 && was <= 4 ? g_feet_armor : was;
+    if (set != was) wr16(A_ARMOR, (uint16_t)set);
+    g_speed_original();
+    if (set != was) wr16(A_ARMOR, (uint16_t)was);
     if (g_st_n && A_GAME_MODE && rd32(A_GAME_MODE) == 0) stations_run();
 }
 
@@ -291,13 +299,27 @@ static void stations_keep(void) {
             g_sess_wait = 120;
         }
     }
+    { /* 2.1.26: the beams and logos at the game's pace with the stations running (vendor_pace.h) */
+        static int said = -2, was = -1;
+        uint32_t code = 0;
+        for (k = 0; k < g_st_n && !code; k++) code = g_st_update[k];
+        if (code && playing) {
+            vendor_pace_find(g_level, code, D == &DISCS[2] ? 0x1AF070u : 0x1AEFF0u);
+            if (said != g_level || was != g_vp_ok) {
+                said = g_level, was = g_vp_ok;
+                g_api->log(g_mod, OPENRAC_LOG_INFO, g_vp_ok ? "vendor pace: the beam's scroll and the logos' turns found"
+                                                            : "vendor pace: not found (the beams keep the stations' extra speed)");
+            }
+            if (g_vp_level == g_level) vendor_pace_tick();
+        }
+    }
     g_st_tick++;
 }
 
 /* --- the vendor's rows ------------------------------------------------------------------------------ */
 
 static srow g_sel_look;
-static int g_sel_prot, g_sel_wrench, g_sel_helmet = 0xFF;
+static int g_sel_prot, g_sel_wrench, g_sel_helmet = 0xFF, g_close_wait;
 static char g_row_name[SROWS_MAX][56];
 
 static const look_entry* game_entry(int n) {
@@ -435,6 +457,20 @@ static void rows_helm(void) {
     }
 }
 
+/* Foot Items: shown (v 0) or invisible (v 1), with the look and helmet picked. */
+static void rows_feet(void) {
+    int k, gh;
+    g_srow_n = 0;
+    for (k = 0; k < 2; k++) {
+        g_srows[k] = g_sel_look;
+        g_srows[k].v = k;
+        g_srows[k].armor = row_armor(g_sel_look.e, g_sel_look.c, g_sel_helmet);
+        row_draw(g_sel_look.e, g_sel_look.c, g_sel_helmet, &gh);
+        name_row(k, k ? "Invisible" : "Shown", 0, 0);
+        g_srow_n++;
+    }
+}
+
 static const char* const WRENCH_LABELS[3] = {"Omniwrench 8000", "Omniwrench 10000", "Omniwrench 12000"};
 static const char* const WRENCH_ABOUT[3] = {
     "Ratchet's trusty old Omniwrench from all the way back on Veldin. Old faithful.",
@@ -481,6 +517,7 @@ static void rows_for(int kind) {
     if (kind == SESS_LOOK) rows_looks();
     else if (kind == SESS_PROT) rows_prot();
     else if (kind == SESS_HELM) rows_helm();
+    else if (kind == SESS_FEET) rows_feet();
     else rows_wrench(kind == SESS_DMG);
 }
 
@@ -523,7 +560,7 @@ static void session_preview(void) {
         if ((int32_t)rd32(v + 0x34) != 0) wr32(v + 0x34, 0);
         return;
     }
-    helmet = g_sess == SESS_HELM ? g_srows[r].v : g_sess == SESS_PROT ? g_sel_helmet : 0xFF;
+    helmet = g_sess == SESS_HELM ? g_srows[r].v : g_sess == SESS_PROT || g_sess == SESS_FEET ? g_sel_helmet : 0xFF;
     draw = row_draw(g_srows[r].e, g_srows[r].c, helmet, &gh);
     if (draw > 8 && !g_draw_ready) draw = game_number(g_srows[r].e);
     if ((int32_t)rd32(A_LOOK) != draw) wr32(A_LOOK, (uint32_t)draw);
@@ -578,9 +615,16 @@ static void session_pick(int r) {
             refresh_preview(k < g_srow_n ? k : 0);
             return;
         }
-        apply_look(g_srow_n ? g_srows[0].v : g_sel_helmet);
+        g_sel_helmet = g_srow_n ? g_srows[0].v : g_sel_helmet;
+        r = -1;
     } else if (g_sess == SESS_HELM) {
-        apply_look(g_srows[r].v);
+        g_sel_helmet = g_srows[r].v;
+        r = -1;
+    } else if (g_sess == SESS_FEET) {
+        g_feet_hide = g_srows[r].v;
+        apply_look(g_sel_helmet);
+        g_close_wait = 2; /* the menu closes (its Triangle, pad): back to play */
+        return;
     } else if (g_sess == SESS_WRENCH) {
         g_sel_wrench = g_srows[r].v;
         rows_for(SESS_DMG);
@@ -600,10 +644,9 @@ static void session_pick(int r) {
         refresh_preview(g_sel_wrench);
         return;
     }
-    /* the look chosen: back to the looks, on it */
-    rows_for(SESS_LOOK);
-    for (k = 0; k < g_srow_n && !(g_srows[k].e == g_sel_look.e && g_srows[k].c == g_sel_look.c); k++) {}
-    refresh_preview(k < g_srow_n ? k : 0);
+    /* the helmet chosen: whether Foot Items show */
+    rows_for(SESS_FEET);
+    refresh_preview(g_feet_hide ? 1 : 0);
 }
 
 /* --- the hook points ------------------------------------------------------------------------------- */
@@ -693,10 +736,12 @@ static uint32_t stations_text(int32_t id) {
             n = str_cat(buf, 0, sizeof buf, "Protection: ");
             n = str_cat(buf, n, sizeof buf, g_row_name[r]);
             str_cat(buf, n, sizeof buf, " damage reduction. Next, a helmet.");
+        } else if (g_sess == SESS_FEET) {
+            str_cat(buf, 0, sizeof buf, g_srows[r].v ? "Foot Items are invisible. They still work." : "Foot Items show when equipped.");
         } else {
             n = str_cat(buf, 0, sizeof buf, "A helmet to wear with the ");
             n = str_cat(buf, n, sizeof buf, is_game(g_sel_look.e) ? ARMOR_NAMES[game_number(g_sel_look.e)] : g_sel_look.e->name);
-            str_cat(buf, n, sizeof buf, ".");
+            str_cat(buf, n, sizeof buf, ". Next, Foot Items.");
         }
         return long_text(buf, SLOT_ABOUT);
     }
@@ -716,6 +761,11 @@ static void pad(void* user, int port, uint8_t* report, int size) {
     if (port != 0 || size < 2 || !g_stations_on) return;
     g_x_down = g_sess && g_sess_written && (int32_t)rd32(A_GAME_MODE) == 5 && !(report[1] & PAD_CROSS);
     if (g_x_down) report[1] |= PAD_CROSS; /* the mod's pick: the game's purchase never starts */
+    if (g_close_wait > 0 && g_sess && (int32_t)rd32(A_GAME_MODE) == 5) { /* the last pick made: close the menu */
+        report[1] &= (uint8_t)~PAD_TRIANGLE;
+        g_close_wait--;
+    } else if (!g_sess || (int32_t)rd32(A_GAME_MODE) != 5)
+        g_close_wait = 0;
     g_tri_down = play && !(report[1] & PAD_TRIANGLE);
     if (g_tri_down && g_near >= 0) report[1] |= PAD_TRIANGLE; /* the station's (no quick select there) */
     g_sq_down = !(report[1] & PAD_SQUARE);
@@ -728,7 +778,13 @@ static int stations_vendor_frame(void) {
     g_sess_wait = 0;
     if (armor_vendor()) {
         if (!g_sess_written) build_list(); /* the game listed before the mod's hook was in */
-        if (g_x_down && !g_x_was && session_row() >= 0) {
+        if (g_x_down && !g_x_was && session_row() >= 0 && !g_close_wait) {
+            /* the vendor's purchase sound, as its Cross plays it: PlayMobySound(0, 17, the vendor's moby) */
+            static const char* const PLAY[3] = {"func_002E5CF8", "func_002E6B30", "func_002E6AC8"};
+            typedef int (*play_fn)(int, int, uint32_t);
+            play_fn play = (play_fn)g_api->function(PLAY[D - DISCS]);
+            uint32_t m = rd32(vendor_at() + 0x28);
+            if (play && in_ram(m)) play(0, 17, m);
             logf_(OPENRAC_LOG_INFO, "picked row ", session_row(), "");
             session_pick(session_row());
         }

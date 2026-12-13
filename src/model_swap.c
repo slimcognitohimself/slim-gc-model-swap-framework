@@ -38,8 +38,8 @@
 #include "mod_files.h"
 #include "wrench.h"
 
-OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "2.1.25")
-#define VERSION_LINE "Model Swap Framework 2.1.25 loaded"
+OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "2.1.26")
+#define VERSION_LINE "Model Swap Framework 2.1.26 loaded"
 
 /* Each disc's addresses (picked at load by api->version). Fixed: the same in every level. */
 typedef struct {
@@ -299,6 +299,8 @@ static int g_files_ok;           /* the mod's folder was found */
 static int g_draw_ready;         /* the levels' classes.json are written and the look limit lifted */
 static int g_style;              /* Style: the look slot drawn (0 the armor's own, 9+ an import) */
 static int g_helmet = 0xFF;      /* Helmet: its menu index (0 the first helmet, 1 none, 2+ the others), 0xFF the look's own */
+static int g_feet_hide; /* Foot Items (the Cosmetics Station's last step): 1 invisible (book: flags bit 2) */
+static int g_speed_hooked;       /* Hero_Update hooked (stations.h): Carbonox keeps the game's foot pieces */
 static int g_imports_ready;      /* the imports' classes are in every level */
 static int g_slot_numbers = 1;   /* Slot numbers (save data) */
 static int g_cheat_on;           /* Wrench Cheat (save data) */
@@ -420,7 +422,7 @@ static void read_install_settings(void) {
  * save); zeros (the title, a new game) are the defaults, the last game's kept aside for challenge mode's
  * next game. Nothing is written to the memory card. A record: the clock, then
  * 'M', 9, armor look, protection, Style, Helmet, imported tier bought, tiers for sale (2), colours (3),
- * flags (bit 0 caught up, 1 ship repaired), the wrench's 5 bytes. */
+ * flags (bit 0 caught up, 1 ship repaired, 2 foot items invisible), the wrench's 5 bytes. */
 #define REC_BYTES (13 + WRENCH_SAVE_BYTES)
 #define BOOK_MAX 64
 static uint8_t g_book[BOOK_MAX][8 + REC_BYTES];
@@ -453,7 +455,7 @@ static void state_bytes(uint8_t* d) {
     d[7] = (uint8_t)sale, d[8] = (uint8_t)(sale >> 8), d[9] = d[10] = d[11] = 0;
     for (p = 1; p < PROG_COUNT; p++)
         k = PROG[p].key, d[9 + (k - 1) / 4] |= (uint8_t)((g_colour[p] & 3) << ((k - 1) % 4 * 2));
-    d[12] = (uint8_t)((g_caught_up ? 1 : 0) | (g_ship_ok ? 2 : 0));
+    d[12] = (uint8_t)((g_caught_up ? 1 : 0) | (g_ship_ok ? 2 : 0) | (g_feet_hide ? 4 : 0));
     wrench_save_bytes(d + 13);
 }
 
@@ -474,6 +476,7 @@ static void state_from(const uint8_t* d) {
     }
     g_caught_up = ok && (d[12] & 1);
     g_ship_ok = ok && (d[12] & 2);
+    g_feet_hide = ok && (d[12] & 4);
     wrench_load_bytes(ok ? d + 13 : 0, ok ? 2 : 0);
     wrench_set_cheat(g_cheat_on);
     g_last_owned = -1; /* the loaded save's armor is not a purchase */
@@ -1278,8 +1281,47 @@ static void keep_helmet(int hide) {
     if (hide && sc != 0.0f) wrf(helmet + 0x2C, 0.0f);
 }
 
+/* Ratchet's foot pieces (the game's: his regular boots, class 2675, or the foot item's). While they exist
+ * the game draws none of his own feet (the look's), so a look shows its own feet only with none made. The
+ * game makes them in his update (SpawnHeroItemMobies) unless its armor is 4 (Carbonox), when it deletes
+ * them, and its helmet. The mod sets that number for his update only (stations.h approach_speed:
+ * g_feet_armor 4 for none, 3 to have them, 0 to leave it), the game's own everywhere else. The user's rule
+ * (14 Dec): the Commando Suit, Tetrafiber, Duraplate and the Alpha Combat Suit (bare feet) wear the
+ * regular boots, every other look its own feet; a foot item shows on every look, unless the Cosmetics
+ * Station's Foot Items are Invisible (g_feet_hide): then each look as with none, a bare look's boots
+ * from its twin. */
+static int g_feet_armor;
+#define FOOT_CHOICE (D == &DISCS[2] ? 0x1A741Cu : 0x1A739Cu) /* g_menu_choice_table[1]: the foot item, 0 none */
+
+static int foot_item_chosen(void) {
+    int32_t id = (int32_t)rd32(FOOT_CHOICE);
+    return id != 0 && id != 52;
+}
+
+/* The twin with his regular boots on of the look drawn as `draw`, 0 for a look with none (feet or boots of
+ * its own). */
+static int boot_twin(int draw) {
+    int k, cls = draw ? 6000 + draw : 0;
+    for (k = 0; k < g_boot_count; k++)
+        if (g_boot_from[k] == cls) return g_boot_to[k] - 6000;
+    return 0;
+}
+
+/* The looks with bare feet under the regular boots: the Commando Suit, Tetrafiber, Duraplate (the game's
+ * 0-2, every colour) and the Alpha Combat Suit (uya0). */
+static int look_bare(const look_entry* e) {
+    if (!e) return 0;
+    if (e >= g_plain && e < g_plain + 5) return e - g_plain <= 2;
+    if (e->id[0] == 'g' && e->id[1] == 'c') return e->id[2] >= '0' && e->id[2] <= '2' && !e->id[3];
+    return e->id[0] == 'u' && e->id[1] == 'y' && e->id[2] == 'a' && e->id[3] == '0' && !e->id[4];
+}
+
+static void keep_items(void) {
+    keep_helmet(g_helmet_hide);
+}
+
 static void keep_look(void) {
-    int mode = (int32_t)rd32(A_GAME_MODE), want, look, draw, ok, h, hm;
+    int mode = (int32_t)rd32(A_GAME_MODE), want, look, draw, ok, h, hm, bare, none;
     const look_entry* e;
     if (skin_on()) return;
     look = (int32_t)rd32(A_LOOK);
@@ -1289,7 +1331,7 @@ static void keep_look(void) {
     }
     if (rd8(A_HERO_CHAR) != 0) return;
     if (mode != 0) { /* a scene (a landing): the helmet as in play */
-        if (mode != 5) keep_helmet(g_helmet_hide);
+        if (mode != 5) keep_items();
         return;
     }
     if (g_look_backoff > 0) {
@@ -1313,22 +1355,25 @@ static void keep_look(void) {
     hm = g_helmet != 0xFF ? g_helmet : default_menu(e, colour_of(e)); /* none chosen: the look's own */
     h = helmet_for(e, hm, colour_of(e));
     draw = draw_of(e, h, colour_of(e)); /* its own helmet, or none for a look without one */
+    bare = look_bare(e);
+    if (g_speed_hooked && g_imports_ready) {
+        int foot = foot_item_chosen(), pieces = (foot && !g_feet_hide) || (bare && !foot);
+        g_feet_armor = pieces ? (rd16(A_ARMOR) == 4 ? 3 : 0) : 4;
+    } else
+        g_feet_armor = 0;
+    none = g_feet_armor ? g_feet_armor == 4 : rd16(A_ARMOR) == 4; /* no foot pieces, no game helmet */
     g_helmet_hide = -1;
     if (hm != 0xFF && g_imports_ready) {
-        int carbonox = rd16(A_ARMOR) == 4; /* the game keeps its helmet hidden: the look's own with it */
+        int carbonox = none; /* the game's helmet gone: the look's own with it */
         if (h == 0 && !carbonox) draw = draw_of(e, NONE_AT, colour_of(e)); /* the Commando Helmet: the game's own */
         g_helmet_hide = h != 0 || carbonox; /* none, or another helmet: the game's hidden */
     }
-    keep_helmet(g_helmet_hide);
-    if (rd16(A_ARMOR) == 4) { /* Carbonox owned: no shoes from the game, so the twin with his boots on */
-        int k, cls = draw ? 6000 + draw : 0;
-        for (k = 0; k < g_boot_count; k++)
-            if (g_boot_from[k] == cls) {
-                draw = g_boot_to[k] - 6000;
-                break;
-            }
+    if (none && bare) { /* no foot pieces on a bare look: the twin with his regular boots on */
+        int twin = boot_twin(draw);
+        if (twin) draw = twin;
     }
     if (draw > 8 && !g_draw_ready) draw = want; /* the look limit stays: only the game's looks */
+    keep_items();
     if ((int32_t)rd32(A_LOOK) != draw) {
         wr32(A_LOOK, (uint32_t)draw);
         logf_(OPENRAC_LOG_INFO, "drawing look ", draw, "");
@@ -1435,14 +1480,14 @@ static void on_frame(void* user) {
         }
     }
     if (level < 0) { /* between levels: the helmet as chosen */
-        if (rd8(A_HERO_CHAR) == 0) keep_helmet(g_helmet_hide);
+        if (rd8(A_HERO_CHAR) == 0) keep_items();
         return;
     }
     if (!g_damage_at && (g_damage_at = find_damage_table()) != 0)
         logf_(OPENRAC_LOG_INFO, "damage table found in this level (+", (int)(g_damage_at - (A_MAP & ~0xFFu)), ")");
     mode = (int32_t)rd32(A_GAME_MODE);
     if (mode == 6) { /* loading, and a landing's scene: the game makes its helmet again, kept as chosen */
-        if (rd8(A_HERO_CHAR) == 0) keep_helmet(g_helmet_hide);
+        if (rd8(A_HERO_CHAR) == 0) keep_items();
         return;
     }
     if (g_recheck && mode == 0) { /* a level or save loaded: its tiers */
@@ -1698,9 +1743,10 @@ OPENRAC_MOD_EXPORT int openrac_mod_load(const openrac_api* api, openrac_mod* mod
         api->fail(mod, "no Hero_TakeDamage hook point");
         return 1;
     }
-    g_speed_hooked = OPENRAC_RAC2_HOOK(api, mod, Hero_ApproachSpeed, approach_speed, &g_speed_original) == OPENRAC_HOOK_OK;
+    g_speed_hooked = OPENRAC_RAC2_HOOK(api, mod, Hero_Update, approach_speed, &g_speed_original) == OPENRAC_HOOK_OK;
+
     api->log(mod, OPENRAC_LOG_INFO, VERSION_LINE);
-    if (!g_speed_hooked) api->log(mod, OPENRAC_LOG_WARN, "no Hero_ApproachSpeed hook point: Cosmetics Stations without their beam");
+    if (!g_speed_hooked) api->log(mod, OPENRAC_LOG_WARN, "no Hero_Update hook point: Cosmetics Stations without their beam");
     api->log(mod, OPENRAC_LOG_INFO, D->name);
     wrench_init(api, mod, (int)(D - DISCS), save_settings);
     api->on_frame(mod, on_frame, 0);

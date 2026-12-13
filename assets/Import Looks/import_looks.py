@@ -502,10 +502,11 @@ def ask_settings(ticks, last):
 
 
 # His regular boots (the shoes the game puts on him with no foot item: class 2675) on his feet, for the looks
-# whose feet are bare under them. The game makes no shoes while it thinks he wears Carbonox; then the mod
-# draws a "with boots" twin of the Commando Suit's, Tetrafiber's and Duraplate's looks instead. The boot's
-# skeleton is his foot's: its joints 1-4 sit where his 94-97 (right) and 100-103 (left) do, 1.82 lower.
-BOOTED = ("gc0", "gc1", "gc2")
+# whose feet are bare under them: the Commando Suit's, Tetrafiber's, Duraplate's and the Alpha Combat Suit's.
+# The mod draws a "with boots" twin of them where the game's boots are not there (a foot item made Invisible
+# at a Cosmetics Station, or Carbonox on an OpenRAC with no Hero_Update hook point). The boot's skeleton is
+# his foot's: its joints 1-4 sit where his 94-97 (right) and 100-103 (left) do, 1.82 lower.
+BOOTED = ("gc0", "gc1", "gc2", "uya0")
 BOOT_JOINTS = ((93, 94, 95, 96, 97), (99, 100, 101, 102, 103))
 FEET = {j for side in BOOT_JOINTS for j in side[1:]}  # his bare feet (ankle to toe), left off under the boots
 
@@ -603,7 +604,7 @@ def run(args, picks, log):
         log("his regular boots (class 2675) not found: no boots for Carbonox saves")
 
     def booted(b, c, parts):
-        """Class c's twin with his regular boots on (drawn while Carbonox is owned)."""
+        """Class c's twin with his regular boots on (drawn where the game's boots are not there)."""
         if not boots or b["id"] not in BOOTED:
             return
         try:
