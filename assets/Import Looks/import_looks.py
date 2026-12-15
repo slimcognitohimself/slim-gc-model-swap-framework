@@ -1,6 +1,6 @@
 """Model Swap Framework: Import Looks, by Slim Cognito (MIT).
 
-Run "Import Looks.bat" (in the installed mod's folder, or anywhere). It asks for your own Ratchet & Clank 3 /
+Run "Import Looks.bat" (Windows) or "Import Looks.sh" (Linux, Steam Deck), in the installed mod's folder or anywhere. It asks for your own Ratchet & Clank 3 /
 Up Your Arsenal disc image (.iso, NTSC or PAL) once, reads Ratchet's looks from it with OpenRAC's own editor,
 lets you tick the ones you want, and writes them into the installed Model Swap Framework (its imports folder)
 with every helmet of its Helmet option and the armors' colours. Nothing is sent anywhere.
@@ -127,8 +127,17 @@ def find_discs(folder=None):
 
 
 def pick_file():
-    """A Windows file window for the disc image: its path, or "" (closed, or no window here)."""
+    """A file window for the disc image: its path, or "" (closed, or no window here). Windows' own; on Linux
+    and Steam Deck KDE's (kdialog) or GNOME's (zenity), whichever is there."""
     if os.name != "nt":
+        title = "Your Ratchet & Clank 3 / Up Your Arsenal disc image (.iso)"
+        for cmd in (["kdialog", "--title", title, "--getopenfilename", str(Path.home()), "*.iso *.ISO|Disc images"],
+                    ["zenity", "--file-selection", "--title=" + title, "--file-filter=Disc images | *.iso *.ISO"]):
+            if shutil.which(cmd[0]):
+                try:
+                    return subprocess.run(cmd, capture_output=True, text=True, timeout=900).stdout.strip()
+                except Exception:
+                    return ""
         return ""
     ps = ("Add-Type -AssemblyName System.Windows.Forms;"
           "$o=New-Object System.Windows.Forms.Form -Property @{TopMost=$true};"
@@ -151,7 +160,8 @@ def ask_for_disc():
     while True:
         path = pick_file()
         if not path:
-            path = input("Your .iso (or press Enter to go on without it): ").strip().strip('"')
+            path = input("Your .iso (or press Enter to go on without it): ").strip().strip('"').strip("'")
+            path = path[7:] if path.startswith("file://") else path
             if not path:
                 print("Going on without it: only Going Commando's own armors get their colours.\n")
                 return None

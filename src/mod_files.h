@@ -51,7 +51,11 @@ __declspec(dllimport) int __stdcall CreateProcessW(const mf_char* app, mf_char* 
 #else
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 typedef char mf_char;
 #define MF_SEP '/'
@@ -248,7 +252,8 @@ static int mf_link(const char* from, const char* to) {
 }
 
 /* Writes the OpenRAC folder running the game (the first folder above the game's program that holds
- * python\python.exe) to `rel`, in the console's code page, for a batch file's `set /p`. Windows only.
+ * its own Python) to `rel`: on Windows python\python.exe, in the console's code page, for a batch file's
+ * `set /p`; on Linux python/bin/python3. Elsewhere nothing.
  * Returns 1 when the file holds it. */
 static int mf_note_openrac(const char* rel) {
 #ifdef _WIN32
@@ -276,14 +281,36 @@ static int mf_note_openrac(const char* rel) {
         if (k == len) return 1;
     }
     return mf_write(rel, line, (size_t)len);
+#elif defined(__linux__)
+    /* Linux and Steam Deck: the folder holding python/bin/python3 above the game's program (an AppImage's
+     * while it runs, else the installed launcher's), one line for Import Looks.sh. */
+    static const char tail[] = "python/bin/python3";
+    char p[MF_PATH_MAX], old[MF_PATH_MAX];
+    struct stat st;
+    long n = (long)readlink("/proc/self/exe", p, sizeof p - 1), k;
+    if (n <= 0) return 0;
+    for (;;) {
+        while (n > 0 && p[n - 1] != '/') n--;
+        if (n <= 0 || n + (long)sizeof tail > MF_PATH_MAX) return 0;
+        for (k = 0; k < (long)sizeof tail; k++) p[n + k] = tail[k];
+        if (stat(p, &st) == 0 && S_ISREG(st.st_mode)) break;
+        n--;
+    }
+    p[n - 1] = '\n';
+    if (mf_read(rel, old, sizeof old) == (int)n) {
+        for (k = 0; k < n && old[k] == p[k]; k++) {}
+        if (k == n) return 1;
+    }
+    return mf_write(rel, p, (size_t)n);
 #else
     (void)rel;
     return 0;
 #endif
 }
 
-/* Opens a batch file of the mod's folder (`rel`, in `folder_rel`) in a console window of its own, with
- * `args`; the mod doesn't wait for it. Windows only (0 elsewhere). Returns 1 when it started. */
+/* Opens a script of the mod's folder (`rel`, in `folder_rel`) in a window of its own, with `args`; the mod
+ * doesn't wait for it. Windows: a batch file in a console; Linux and Steam Deck: a bash script in the first
+ * terminal found. Elsewhere 0. Returns 1 when it started. */
 static int mf_open_tool(const char* folder_rel, const char* rel, const char* args) {
 #ifdef _WIN32
     static mf_char folder[MF_PATH_MAX], file[MF_PATH_MAX], command[MF_PATH_MAX + 64];
@@ -304,6 +331,81 @@ static int mf_open_tool(const char* folder_rel, const char* rel, const char* arg
     if (!CreateProcessW(0, command, 0, 0, 0, 0x10 /* CREATE_NEW_CONSOLE */, 0, folder, &si, &pi)) return 0;
     CloseHandle(pi.thread);
     CloseHandle(pi.process);
+    return 1;
+#elif defined(__linux__)
+    /* A terminal window (Steam Deck's desktop: Konsole) running `bash <script> <args>`, apart from the game
+     * (its own session, not waited for). The AppImage launcher's variables pointing into its mount are
+     * taken out first, so the terminal starts as it would from the desktop. */
+    static const char* const TERMS[][2] = {{"konsole", "-e"}, {"gnome-terminal", "--"}, {"kgx", "--"},
+                                           {"xfce4-terminal", "-x"}, {"mate-terminal", "-x"}, {"alacritty", "-e"},
+                                           {"kitty", 0}, {"xterm", "-e"}, {"x-terminal-emulator", "-e"}};
+    static const char* const ONE[] = {"PYTHONHOME", "GTK_DATA_PREFIX", "GTK_EXE_PREFIX", "GTK_IM_MODULE_FILE",
+                                      "GDK_PIXBUF_MODULE_FILE", "GIO_MODULE_DIR"};
+    static const char* const LIST[] = {"PATH", "LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "PYTHONPATH", "PERLLIB",
+                                       "GST_PLUGIN_SYSTEM_PATH", "GST_PLUGIN_SYSTEM_PATH_1_0", "GTK_PATH",
+                                       "GI_TYPELIB_PATH", "GSETTINGS_SCHEMA_DIR", "XDG_DATA_DIRS"};
+    static char folder[MF_PATH_MAX], file[MF_PATH_MAX], term[MF_PATH_MAX], kept[8192], arg[64];
+    const char* appdir = getenv("APPDIR");
+    const char *path, *av[8];
+    size_t ad = appdir ? strlen(appdir) : 0;
+    unsigned t, v;
+    int n, k, a = 0;
+    pid_t pid;
+    struct stat st;
+    if (!mf_path(folder_rel, folder) || !mf_path(rel, file) || stat(file, &st) != 0) return 0;
+    if (ad) { /* the AppImage's own entries out */
+        for (v = 0; v < sizeof ONE / sizeof *ONE; v++) {
+            const char* x = getenv(ONE[v]);
+            if (x && strncmp(x, appdir, ad) == 0) unsetenv(ONE[v]);
+        }
+        for (v = 0; v < sizeof LIST / sizeof *LIST; v++) {
+            const char *x = getenv(LIST[v]), *e;
+            size_t o = 0, len;
+            if (!x) continue;
+            for (; *x; x = *e ? e + 1 : e) {
+                for (e = x; *e && *e != ':'; e++) {}
+                len = (size_t)(e - x);
+                if ((len >= ad && strncmp(x, appdir, ad) == 0) || o + len + 2 > sizeof kept) continue;
+                if (o) kept[o++] = ':';
+                memcpy(kept + o, x, len), o += len;
+            }
+            kept[o] = 0;
+            if (o) setenv(LIST[v], kept, 1);
+            else unsetenv(LIST[v]);
+        }
+    }
+    path = getenv("PATH");
+    if (!path || !*path) path = "/usr/local/bin:/usr/bin:/bin";
+    for (t = 0; t < sizeof TERMS / sizeof *TERMS; t++) {
+        const char *x = path, *e;
+        for (; *x; x = *e ? e + 1 : e) {
+            for (e = x; *e && *e != ':'; e++) {}
+            n = snprintf(term, sizeof term, "%.*s/%s", (int)(e - x), x, TERMS[t][0]);
+            if (n > 0 && n < (int)sizeof term && access(term, X_OK) == 0) goto found;
+        }
+    }
+    return 0;
+found:
+    av[a++] = term;
+    if (TERMS[t][1]) av[a++] = TERMS[t][1];
+    av[a++] = "bash";
+    av[a++] = file;
+    for (k = 0; args[k] == ' '; k++) {}
+    snprintf(arg, sizeof arg, "%s", args + k);
+    if (arg[0]) av[a++] = arg;
+    av[a] = 0;
+    pid = fork();
+    if (pid < 0) return 0;
+    if (pid == 0) { /* the window's own process, apart from the game: no zombie left behind */
+        if (fork() == 0) {
+            setsid();
+            if (chdir(folder) != 0) _exit(127);
+            execv(term, (char* const*)av);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    waitpid(pid, 0, 0);
     return 1;
 #else
     (void)folder_rel;

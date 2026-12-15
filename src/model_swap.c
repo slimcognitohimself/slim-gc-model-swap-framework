@@ -38,8 +38,8 @@
 #include "mod_files.h"
 #include "wrench.h"
 
-OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "2.1.26")
-#define VERSION_LINE "Model Swap Framework 2.1.26 loaded"
+OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "2.1.29")
+#define VERSION_LINE "Model Swap Framework 2.1.29 loaded"
 
 /* Each disc's addresses (picked at load by api->version). Fixed: the same in every level. */
 typedef struct {
@@ -324,7 +324,13 @@ static void wr16(uint32_t a, uint16_t v) { *(volatile uint16_t*)(g_api->memory +
 static float rdf(uint32_t a) { return *(volatile float*)(g_api->memory + a); }
 static void wrf(uint32_t a, float v) { *(volatile float*)(g_api->memory + a) = v; }
 static int in_ram(uint32_t a) { return a >= 0x100000u && a < 0x2000000u; }
-static int game_armor(void) { return (int16_t)(rd32(A_ARMOR) & 0xFFFF); }
+/* The game's armor number as it reads it now (in Ratchet's update it can be the stand-in for his foot
+ * pieces: stations.h approach_speed), and the player's own (the one saved, owned and worn). The game can
+ * run frames of its own (a death's fade) inside his update, so the mod's other code (and on_frame) can run
+ * while the stand-in is there: it asks game_armor, never the number itself. */
+static int g_armor_real = -1;
+static int armor_live(void) { return (int16_t)(rd32(A_ARMOR) & 0xFFFF); }
+static int game_armor(void) { return g_armor_real >= 0 ? g_armor_real : armor_live(); }
 static void copy_mem(void* to, const void* from, uint32_t n) {
     volatile uint8_t* t = (volatile uint8_t*)to;
     const uint8_t* f = (const uint8_t*)from;
@@ -627,7 +633,7 @@ static uint32_t find_scale(const arena* a) {
 /* The hit's multiplier goes into the table entry the game reads for its armor, for this call
  * only; the original (and any other mod's) does the rest. */
 static void take_damage(int32_t amount) {
-    int game = game_armor(), index;
+    int game = armor_live(), index; /* the entry the game reads now */
     uint32_t at;
     float keep, want;
     index = game < 0 ? 0 : game > 4 ? 4 : game;
@@ -1316,8 +1322,60 @@ static int look_bare(const look_entry* e) {
     return e->id[0] == 'u' && e->id[1] == 'y' && e->id[2] == 'a' && e->id[3] == '0' && !e->id[4];
 }
 
+/* The game's scenes (getting in or out of the ship, landings, cutscenes: game modes 2 and 6) make his items
+ * without his update, by the save's own armor number (level_update_glow_objects calls SpawnHeroItemMobies
+ * while he has no helmet, hero +0x12C0, and makes the helmet with them, so once). keep_feet makes them as
+ * his update does (g_feet_armor):
+ * - 4, none wanted: the pieces the scene made (his regular boots) go, as the game deletes them (slot 1,
+ *   hero +0x1270 and +0x1274), only when they are his: no update of their own (+0x64) and his spawn frame
+ *   (+0x38), as the game makes them. The helmet stays, so the scene makes no more.
+ * - 3, wanted while Carbonox is owned (a foot item shown, or a bare look's boots): with none made yet, the
+ *   game's own SpawnHeroItemMobies with 3 for that call only (as approach_speed), so he has them and his
+ *   helmet and the scene makes no more. */
+static const uint32_t* const L_SPAWN[3] = {L_SPAWN_NTSC, L_SPAWN_NTSC2, L_SPAWN_PAL};
+static int g_scene_feet; /* logged in this scene: 1 removed, 2 made */
+
+static int hero_piece(uint32_t p, uint32_t hero) {
+    return in_ram(p) && rd32(p + 0x64) == 0 && rd32(p + 0x38) == rd32(hero + 0x38) &&
+           rd32(p + 0x3C) == rd32(hero + 0x3C);
+}
+
+static void keep_feet(void) {
+    int mode = (int32_t)rd32(A_GAME_MODE), k, slot;
+    uint32_t hero = rd32(HERO_STATE + 0x2290u);
+    if (mode != 2 && mode != 6) {
+        if (mode == 0) g_scene_feet = 0;
+        return;
+    }
+    if (!in_ram(hero) || rd8(A_HERO_CHAR) != 0) return;
+    if (g_feet_armor == 4 && HAS(moby_slot_of)) {
+        for (k = 0; k < 2; k++) {
+            uint32_t at = HERO_STATE + 0x1270u + 4u * (uint32_t)k, p = rd32(at);
+            if (!hero_piece(p, hero) || (slot = g_api->moby_slot_of(p)) < 0) continue;
+            if (g_api->moby_kill(g_mod, slot) != OPENRAC_HOOK_OK) continue;
+            wr32(at, 0);
+            if (g_scene_feet != 1) logf_(OPENRAC_LOG_INFO, "scene: his regular boots removed (class ", rd16(p + 0xAA), ")");
+            g_scene_feet = 1;
+        }
+    } else if (g_feet_armor == 3 && armor_live() == 4 && g_armor_real < 0 && !rd32(HERO_STATE + 0x12C0u) &&
+               !rd32(HERO_STATE + 0x1270u) && rd32(HERO_STATE + 0x1220u) && rd32(HERO_STATE + 0x1310u)) {
+        /* the scene has made his hand's item and pack (slots 0 and 3) itself: it is running */
+        typedef void (*spawn_fn)(void);
+        spawn_fn spawn = (spawn_fn)level_fn(L_SPAWN[D - DISCS]);
+        if (!spawn) return;
+        g_armor_real = 4;
+        wr16(A_ARMOR, 3);
+        spawn();
+        wr16(A_ARMOR, 4);
+        g_armor_real = -1;
+        if (g_scene_feet != 2) LOG("scene: his foot pieces made (Carbonox owned)");
+        g_scene_feet = 2;
+    }
+}
+
 static void keep_items(void) {
     keep_helmet(g_helmet_hide);
+    keep_feet();
 }
 
 static void keep_look(void) {
@@ -1358,10 +1416,10 @@ static void keep_look(void) {
     bare = look_bare(e);
     if (g_speed_hooked && g_imports_ready) {
         int foot = foot_item_chosen(), pieces = (foot && !g_feet_hide) || (bare && !foot);
-        g_feet_armor = pieces ? (rd16(A_ARMOR) == 4 ? 3 : 0) : 4;
+        g_feet_armor = pieces ? (game_armor() == 4 ? 3 : 0) : 4;
     } else
         g_feet_armor = 0;
-    none = g_feet_armor ? g_feet_armor == 4 : rd16(A_ARMOR) == 4; /* no foot pieces, no game helmet */
+    none = g_feet_armor ? g_feet_armor == 4 : game_armor() == 4; /* no foot pieces, no game helmet */
     g_helmet_hide = -1;
     if (hm != 0xFF && g_imports_ready) {
         int carbonox = none; /* the game's helmet gone: the look's own with it */
@@ -1529,65 +1587,138 @@ static void on_frame(void* user) {
 }
 
 /* --- OpenRAC's look limit -------------------------------------------------------------------
- * OpenRAC's hero-class function returns 6000 + look only for looks 1-8 (`lea eax,[rcx-1];
- * add ecx,6000; cmp eax,8; mov eax,-1; cmovb eax,ecx`). On Windows the mod finds those 20 bytes once
- * in the running program's code (the same in the ntsc, ntsc2 and pal builds of OpenRAC 1.1.1) and
- * makes the 8 a -1 (no limit), in memory only (never the file). Elsewhere, or if the bytes aren't found
- * exactly once (OpenRAC changed), nothing is changed and Style is off. */
+ * OpenRAC's hero-class function returns 6000 + look only for looks 1-8 (profile.cpp hero_class:
+ * `look > 0 && look <= 8`). Its compiled form changes from build to build (1.2.0: `lea ecx,[rax-1]; add
+ * eax,6000; cmp ecx,8; mov edx,-1; cmovb edx,eax`; 9258f9a7 the same in r9d/edi/esi), so the mod looks for
+ * its meaning, not its bytes: the 6000 (70 17 00 00, in an add, lea or mov; never an `or`, which is right
+ * only for looks up to 8) and, at most 24 bytes either
+ * side, the nearest `cmp r32,8` read by an unsigned below/above-or-equal (cmovb, cmovae, jb, jae) or a `cmp r32,7`
+ * read by above/below-or-equal (cmova, cmovbe, ja, jbe), within 12 bytes after it. Found exactly once in
+ * the running program's code, its 8 becomes -1 (7: -2): every look past 0, and 0 still none. In memory
+ * only, never the file. Windows and Linux on x86-64 (Steam Deck); elsewhere, or found other than once,
+ * nothing is changed and Style is off (OpenRAC's own hero looks change, PR #1142, lifts it everywhere). */
 static int g_limit_lifted;
+#if defined(__x86_64__) || defined(_M_X64)
+#define LOOK_LIMIT_X64 1
+#endif
 #ifdef _WIN32
 __declspec(dllimport) void* __stdcall GetModuleHandleW(const mf_char* name);
 __declspec(dllimport) int __stdcall VirtualProtect(void* at, size_t size, unsigned long protect, unsigned long* old);
 __declspec(dllimport) int __stdcall FlushInstructionCache(void* process, const void* at, size_t size);
 __declspec(dllimport) void* __stdcall GetCurrentProcess(void);
-static const uint8_t LOOK_LIMIT_CODE[20] = {0x8D, 0x41, 0xFF, 0x81, 0xC1, 0x70, 0x17, 0x00, 0x00, 0x83, 0xF8,
-                                           0x08, 0xB8, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x42, 0xC1};
-#define LOOK_LIMIT_AT 11
-#define LOOK_LIMIT_NEW 0xFF /* cmp eax,-1 (unsigned): every look past 0 */
+#elif defined(__linux__) && defined(LOOK_LIMIT_X64)
+#include <link.h>
+#include <sys/mman.h>
+#include <unistd.h>
+static int text_of_program(struct dl_phdr_info* info, size_t size, void* data) {
+    const uint8_t** out = (const uint8_t**)data;
+    int k;
+    (void)size;
+    if (out[0]) return 1;
+    for (k = 0; k < info->dlpi_phnum; k++) /* the program's own: the first object listed */
+        if (info->dlpi_phdr[k].p_type == PT_LOAD && (info->dlpi_phdr[k].p_flags & PF_X)) {
+            out[0] = (const uint8_t*)(info->dlpi_addr + info->dlpi_phdr[k].p_vaddr);
+            out[1] = out[0] + info->dlpi_phdr[k].p_memsz;
+            return 1;
+        }
+    return 1;
+}
+#define LOOK_LIMIT_LINUX 1
 #endif
 
+/* The patched immediate for a compare at c (83 /7 ib), 0 when c is no such compare of the look check. */
+static int look_cmp(const uint8_t* c, const uint8_t* end) {
+    const uint8_t* t;
+    int imm, k;
+    if (c + 3 > end || c[0] != 0x83 || c[1] < 0xF8) return 0;
+    imm = c[2];
+    if (imm != 7 && imm != 8 && imm != 0xFE && imm != 0xFF) return 0;
+    for (t = c + 3; t < c + 15 && t + 2 <= end; t++) {
+        int below = 0, above = 0;
+        if (t[0] == 0x0F && (t[1] == 0x42 || t[1] == 0x43 || t[1] == 0x82 || t[1] == 0x83)) below = 1;
+        else if (t[0] == 0x0F && (t[1] == 0x47 || t[1] == 0x46 || t[1] == 0x87 || t[1] == 0x86)) above = 1;
+        else if (t[0] == 0x72 || t[0] == 0x73) below = 1;
+        else if (t[0] == 0x77 || t[0] == 0x76) above = 1;
+        else continue;
+        k = (imm == 8 || imm == 0xFF) ? below : above;
+        return k ? (below ? 0xFF : 0xFE) : 0;
+    }
+    return 0;
+}
+
 static void lift_look_limit(void) {
+#if defined(LOOK_LIMIT_X64) && (defined(_WIN32) || defined(LOOK_LIMIT_LINUX))
+    const uint8_t *text = 0, *end, *found = 0, *c;
+    uint32_t count = 0;
+    int to = 0, imm;
 #ifdef _WIN32
     const uint8_t* base = (const uint8_t*)GetModuleHandleW(0);
-    const uint8_t *text = 0, *found = 0;
-    uint32_t pe, size = 0, i, n, count = 0;
+    uint32_t pe, i, size = 0;
     uint16_t sections, opt;
     unsigned long old;
-    if (!base) return;
-    pe = *(const uint32_t*)(base + 0x3C);
-    sections = *(const uint16_t*)(base + pe + 6);
-    opt = *(const uint16_t*)(base + pe + 20);
-    for (i = 0; i < sections; i++) {
-        const uint8_t* sh = base + pe + 24 + opt + 40 * i;
-        if (sh[0] == '.' && sh[1] == 't' && sh[2] == 'e' && sh[3] == 'x' && sh[4] == 't' && sh[5] == 0) {
-            size = *(const uint32_t*)(sh + 8);
-            text = base + *(const uint32_t*)(sh + 12);
+    if (base) {
+        pe = *(const uint32_t*)(base + 0x3C);
+        sections = *(const uint16_t*)(base + pe + 6);
+        opt = *(const uint16_t*)(base + pe + 20);
+        for (i = 0; i < sections; i++) {
+            const uint8_t* sh = base + pe + 24 + opt + 40 * i;
+            if (sh[0] == '.' && sh[1] == 't' && sh[2] == 'e' && sh[3] == 'x' && sh[4] == 't' && sh[5] == 0) {
+                size = *(const uint32_t*)(sh + 8);
+                text = base + *(const uint32_t*)(sh + 12);
+            }
         }
     }
-    if (!text || size < 20) {
+    end = text + size;
+#else
+    const uint8_t* range[2] = {0, 0};
+    dl_iterate_phdr(text_of_program, range);
+    text = range[0], end = range[1];
+#endif
+    if (!text || end < text + 64) {
         WARN("look limit: OpenRAC's code not found");
         return;
     }
-    for (i = 0; i + 20 <= size && count < 2; i++) {
-        if (text[i] != 0x8D) continue;
-        for (n = 0; n < 20 && (text[i + n] == LOOK_LIMIT_CODE[n] || (n == LOOK_LIMIT_AT && text[i + n] == LOOK_LIMIT_NEW)); n++) {}
-        if (n == 20) {
-            found = text + i;
-            count++;
+    for (c = text + 2; c + 4 <= end && count < 2; c++) {
+        const uint8_t *a, *hit = 0;
+        long best = 99, d;
+        int hit_to = 0;
+        if (c[0] != 0x70 || c[1] != 0x17 || c[2] || c[3]) continue; /* the 6000 */
+        if (c[-1] == 0x0D || (c[-2] == 0x81 && (c[-1] & 0x38) == 0x08)) continue; /* `or r,6000`: only right up to 8 */
+        for (a = c - 24 < text ? text : c - 24; a < c + 28 && a < end; a++) { /* the compare nearest it */
+            if ((imm = look_cmp(a, end)) == 0) continue;
+            d = a > c ? (long)(a - c) : (long)(c - a);
+            if (d < best) best = d, hit = a + 2, hit_to = imm;
         }
+        if (!hit || hit == found) continue;
+        found = hit, to = hit_to;
+        count++;
     }
     if (count != 1) {
         logf_(OPENRAC_LOG_WARN, "look limit: its code was found ", (int)count, " times (needs 1): left as it is");
         return;
     }
-    if (found[LOOK_LIMIT_AT] != LOOK_LIMIT_NEW) {
-        if (!VirtualProtect((void*)(found + LOOK_LIMIT_AT), 1, 0x40 /* PAGE_EXECUTE_READWRITE */, &old)) {
+    if (found[0] != to) {
+#ifdef _WIN32
+        if (!VirtualProtect((void*)found, 1, 0x40 /* PAGE_EXECUTE_READWRITE */, &old)) {
             WARN("look limit: the code could not be changed");
             return;
         }
-        *(volatile uint8_t*)(found + LOOK_LIMIT_AT) = LOOK_LIMIT_NEW;
-        VirtualProtect((void*)(found + LOOK_LIMIT_AT), 1, old, &old);
-        FlushInstructionCache(GetCurrentProcess(), found + LOOK_LIMIT_AT, 1);
+        *(volatile uint8_t*)found = (uint8_t)to;
+        VirtualProtect((void*)found, 1, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), found, 1);
+#else
+        {
+            long page = sysconf(_SC_PAGESIZE);
+            uint8_t* at = (uint8_t*)((uintptr_t)found & ~(uintptr_t)(page - 1));
+            if (page <= 0 || mprotect(at, (size_t)page, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+                WARN("look limit: the code could not be changed");
+                return;
+            }
+            *(volatile uint8_t*)found = (uint8_t)to;
+            mprotect(at, (size_t)page, PROT_READ | PROT_EXEC);
+            __builtin___clear_cache((char*)found, (char*)found + 1);
+        }
+#endif
     }
     g_limit_lifted = 1;
     LOG("look limit: OpenRAC draws every look past 0 (changed in memory only)");
@@ -1763,12 +1894,16 @@ OPENRAC_MOD_EXPORT int openrac_mod_load(const openrac_api* api, openrac_mod* mod
     } else {
         api->log(mod, OPENRAC_LOG_INFO, PLATFORM_NAME ": the mod's folder found");
         alt_install();
-        /* Import Looks.bat runs OpenRAC's own Python: the OpenRAC folder running this game is noted for it. */
+        /* Import Looks runs OpenRAC's own Python: the OpenRAC folder running this game is noted for it. */
         mf_note_openrac("assets/Import Looks/openrac-path.txt");
         /* No imports yet: Import Looks opens on its own (assets/Import Looks: the assets folder is what a
          * release carries besides the library); its last words ask the player to restart the game. */
         if (!mf_exists("imports/catalogue.txt") &&
+#ifdef _WIN32
             mf_open_tool("assets/Import Looks", "assets/Import Looks/Import Looks.bat", " --from-game"))
+#else
+            mf_open_tool("assets/Import Looks", "assets/Import Looks/Import Looks.sh", " --from-game"))
+#endif
             api->log(mod, OPENRAC_LOG_INFO, "no imports yet: Import Looks opened");
     }
     return 0;

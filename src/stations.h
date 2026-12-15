@@ -233,10 +233,15 @@ static openrac_rac2_Hero_Update g_speed_original;
  * Carbonox) or 3 (made, also with Carbonox) for his update only, and is the game's own again before
  * anything else runs: saves, vendors and menus only ever see the game's. */
 static void approach_speed(void) {
-    int was = rd16(A_ARMOR), set = g_feet_armor && rd8(A_HERO_CHAR) == 0 && was >= 0 && was <= 4 ? g_feet_armor : was;
-    if (set != was) wr16(A_ARMOR, (uint16_t)set);
-    g_speed_original();
-    if (set != was) wr16(A_ARMOR, (uint16_t)was);
+    int was = armor_live(), set = g_feet_armor && rd8(A_HERO_CHAR) == 0 && was >= 0 && was <= 4 ? g_feet_armor : was;
+    if (set != was && g_armor_real < 0) { /* (not inside a call of its own: the death's frames) */
+        g_armor_real = was;
+        wr16(A_ARMOR, (uint16_t)set);
+        g_speed_original();
+        wr16(A_ARMOR, (uint16_t)was);
+        g_armor_real = -1;
+    } else
+        g_speed_original();
     if (g_st_n && A_GAME_MODE && rd32(A_GAME_MODE) == 0) stations_run();
 }
 

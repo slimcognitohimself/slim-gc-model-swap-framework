@@ -86,9 +86,10 @@ Buying an armor also gives you every armor below it that you don't own yet, with
 
 The Looks, helmets and colours are made on your computer from your own discs: nothing from another game
 is in this repository or its releases. 
-Import Looks opens on its own when the game starts with the mod and no imports yet (Windows); 
-once it's done, restart the game. It can also be run any time from the mod's `assets/Import Looks` folder 
-(`Import Looks.bat`). It uses OpenRAC's own Python, asks for your Ratchet & Clank 3 / Up Your Arsenal 
+Import Looks opens on its own when the game starts with the mod and no imports yet (Windows, Linux and 
+Steam Deck; on Steam Deck, play from Desktop Mode the first time); once it's done, restart the game. It can 
+also be run any time from the mod's `assets/Import Looks` folder (`Import Looks.bat` on Windows, 
+`Import Looks.sh` on Linux and Steam Deck). It uses OpenRAC's own Python, asks for your Ratchet & Clank 3 / Up Your Arsenal 
 disc image (NTSC or PAL) the first time, lets you tick the looks you want, and writes them into the mod's 
 `imports/` folder: Alpha Combat Suit, Magnaplate, Adamantine, Aegis Mark V, Infernox, 
 Old School Ratchet, Buginoid, Brainius, Constructobot, Robo Rooster, Trooper and Robo.
