@@ -4,8 +4,9 @@
 # both: native mods are built from the top CMakeLists.txt, which makes every one of them; script
 # mods ("type": "script", docs/port/MODS.md section 11) are packaged as they are, with no build.
 #
-# Each push and pull request: every native mod built and tested on Windows, Linux and macOS, and
-# built for Android, against the SDK sdk.lock pins (tools/fetch_sdk.py), each platform's build
+# Each push and pull request: every native mod built and tested on Windows and Linux, and built
+# for macOS (cross-built on Linux with zig) and Android, against the SDK sdk.lock pins
+# (tools/fetch_sdk.py), each platform's build
 # packaged as <id>-<version>-<platform>.zip and the platforms joined into <id>-<version>.zip; every
 # script mod packaged as <id>-<version>.zip; and SHA256SUMS over them all: the run's artifacts. A tag
 # v<version> (or <id>-v<version>) also publishes them on that release, which is what OpenRAC's
@@ -80,8 +81,23 @@ jobs:
             os: ubuntu-22.04
           - name: linux-aarch64
             os: ubuntu-24.04-arm
-          # No macOS builds: this account's macOS jobs are never given a runner (the SDK template's
-          # macos-arm64 / macos-x86_64 entries, on macos-15, can be put back once they are).
+          # Apple silicon and Intel, cross-built on Linux with zig (this account gets no macOS
+          # runners): the zig step below makes it the compiler. Install name @rpath, stripped
+          # (-s: no build paths), signed ad hoc by zig's linker as Apple's signs its own.
+          - name: macos-arm64
+            os: ubuntu-24.04
+            zig: aarch64-macos.11.0
+            configure: >-
+              -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+              -DCMAKE_INSTALL_NAME_DIR=@rpath -DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON -DCMAKE_SHARED_LINKER_FLAGS=-s
+            skip_tests: true
+          - name: macos-x86_64
+            os: ubuntu-24.04
+            zig: x86_64-macos.11.0
+            configure: >-
+              -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+              -DCMAKE_INSTALL_NAME_DIR=@rpath -DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON -DCMAKE_SHARED_LINKER_FLAGS=-s
+            skip_tests: true
           # Android (OpenRAC's app, arm64): the runner's NDK, cross-built, no test run here.
           - name: android-arm64
             os: ubuntu-24.04
@@ -101,6 +117,20 @@ jobs:
           python-version: "3.12"
       - name: Ninja
         run: python -m pip install ninja
+      - name: zig, the macOS cross-compiler
+        if: matrix.zig
+        env:
+          TARGET: ${{ matrix.zig }}
+        run: |
+          python -m pip install ziglang==0.17.1
+          zig=$(python -c 'import os, ziglang; print(os.path.join(os.path.dirname(ziglang.__file__), "zig"))')
+          mkdir -p "$RUNNER_TEMP/zig"
+          for tool in cc c++; do
+            printf '#!/bin/sh\nexec "%s" %s -target %s "$@"\n' "$zig" "$tool" "$TARGET" > "$RUNNER_TEMP/zig/$tool"
+            chmod +x "$RUNNER_TEMP/zig/$tool"
+          done
+          echo "CC=$RUNNER_TEMP/zig/cc" >> "$GITHUB_ENV"
+          echo "CXX=$RUNNER_TEMP/zig/c++" >> "$GITHUB_ENV"
       - name: Set up MSVC
         if: runner.os == 'Windows'
         shell: pwsh
