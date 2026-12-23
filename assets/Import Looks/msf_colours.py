@@ -249,6 +249,32 @@ def rgba_png(w, h, rgba):
             + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
 
 
+def _bytes_minus(a, b, n):
+    """a - b in every byte of two n-byte numbers, with no borrow from one byte into the next."""
+    high = int.from_bytes(b"\x80" * n, "little")
+    return ((a | high) - (b & (high >> 7) * 0x7F)) ^ ((a ^ ~b) & high)
+
+
+def colour_png(w, h, planes, alpha=None):
+    """A full-colour PNG (red, green, blue planes; alpha too when given, unless wholly opaque), each row stored as its
+    difference from the row above (packs about as small as the best choice row by row, and quickly)."""
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    if alpha is not None and bytes(alpha).count(255) == len(alpha):  # wholly opaque
+        alpha = None
+    bpp = 4 if alpha is not None else 3
+    raw = bytearray(w * h * bpp)
+    for k, pl in enumerate(list(planes) + ([alpha] if alpha is not None else [])):
+        raw[k::bpp] = pl
+    n, rb = len(raw), w * bpp
+    a = int.from_bytes(raw, "little")
+    whole = (1 << (8 * n)) - 1
+    d = (_bytes_minus(a, (a << (8 * rb)) & whole, n) & whole).to_bytes(n, "little")
+    best = zlib.compress(b"".join(b"\x02" + d[y * rb:(y + 1) * rb] for y in range(h)), 6)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6 if alpha is not None else 2, 0, 0, 0))
+            + chunk(b"IDAT", best) + chunk(b"IEND", b""))
+
+
 # --- hand-made fixes ---------------------------------------------------------------------------------
 # texture_fixes.bin: textures cleaned up by hand, each kept as its difference (XOR of the RGBA pixels) from
 # the texture this tool makes, so the file holds no picture of its own: "MSFX", then per texture its name

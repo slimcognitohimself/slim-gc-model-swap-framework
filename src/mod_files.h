@@ -91,6 +91,29 @@ static int mf_init(void) {
     return 1;
 }
 
+/* The mod's folder as classes.json names it: '/' between folders, ending in one. Returns its length, or 0 when
+ * it can't be written so (not found, too long, not a full path, a '"', or on Windows a letter past ASCII, which
+ * OpenRAC would read in the system's code page): then the levels' folders keep the files. */
+static int mf_root_json(char* out, int max) {
+    int k;
+    if (!g_mf_root_len || g_mf_root_len >= max) return 0;
+    for (k = 0; k < g_mf_root_len; k++) {
+        unsigned c = (unsigned)g_mf_root[k];
+#ifdef _WIN32
+        if (c >= 128) return 0;
+#endif
+        if (c == '"' || c < 32) return 0;
+        out[k] = c == '\\' ? '/' : (char)c;
+    }
+    out[k] = 0;
+#ifdef _WIN32
+    if (!((out[1] == ':' && out[2] == '/') || (out[0] == '/' && out[1] == '/'))) return 0;
+#else
+    if (out[0] != '/') return 0;
+#endif
+    return k;
+}
+
 /* The full path of `rel` into `out`. Returns 0 when it doesn't fit. */
 static int mf_path(const char* rel, mf_char* out) {
     int i = 0, k;

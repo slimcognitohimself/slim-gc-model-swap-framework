@@ -2,8 +2,8 @@
 
 A look of Ratchet is one skinned mesh on his 111-joint skeleton (the same in Going Commando and Up
 Your Arsenal). Its head is every triangle whose three vertices hang mostly on joint 8 or below it;
-a helmet is drawn on its own (a prop on joint 8), so a look is kept whole, headless, or with
-another head. Pure Python: OpenRAC's own Python runs it."""
+a helmet is a class of its own drawn as the game's helmet piece (class 1290), so a look is kept
+whole, headless, or with another head. Pure Python: OpenRAC's own Python runs it."""
 import json
 import struct
 
@@ -212,6 +212,44 @@ class _Writer:
                 + js + struct.pack("<II", len(bn), 0x004E4942) + bn)
 
 
+def write_flight_piece(path, parts, name):
+    """A helmet's `parts` (on his skeleton) as glTF entries the mod adds to a look's own for the flight between planets
+    (MSF 2.5.19): `path`.bin their data, `path`.txt their entries a line per list, numbered from the look's (@A an
+    accessor, @V a buffer view, @M a material, @T a texture, @I an image, @H a mesh, @B the buffer; the look's skin)."""
+    import re
+    w = _Writer()
+    meshes, nodes = [], []
+    for metal in (False, True):
+        prims = [w.primitive(p, True) for p in parts if p["metal"] == metal and p["tris"]]
+        if prims:
+            meshes.append({"primitives": prims})
+            nodes.append({"name": name + ("_metal" if metal else ""), "mesh": "@H%d" % (len(meshes) - 1), "skin": 0})
+    for a in w.accessors:
+        a["bufferView"] = "@V%d" % a["bufferView"]
+    for v in w.views:
+        v["buffer"] = "@B"
+    for m in meshes:
+        for q in m["primitives"]:
+            q["attributes"] = {k: "@A%d" % v for k, v in q["attributes"].items()}
+            q["indices"], q["material"] = "@A%d" % q["indices"], "@M%d" % q["material"]
+    mats = [m for _, m in w.materials]
+    for m in mats:
+        t = m.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+        if t:
+            t["index"] = "@T%d" % t["index"]
+    lists = {"accessors": w.accessors, "bufferViews": w.views, "materials": mats,
+             "textures": [dict(t, source="@I%d" % t["source"]) for t in w.textures],
+             "images": [{"uri": u} for u in w.images], "meshes": meshes, "nodes": nodes}
+    unquote = re.compile(r'"(@[A-Z][0-9]*)"')
+    text = "".join(k + "=" + unquote.sub(r"\1", json.dumps(v, separators=(",", ":"))[1:-1]) + "\n"
+                   for k, v in lists.items() if v)
+    bn = _pad(bytes(w.bin), b"\0")
+    with open(str(path) + ".bin", "wb") as f:
+        f.write(bn)
+    with open(str(path) + ".txt", "w", encoding="ascii", newline="\n") as f:
+        f.write(f"bin={len(bn)}\nnodecount={len(nodes)}\n" + text)
+
+
 def write_class(path, skeleton, parts, name):
     """A look: `parts` on `skeleton`'s joints (a Glb of Ratchet), main mesh and metal mesh."""
     w = _Writer()
@@ -228,15 +266,5 @@ def write_class(path, skeleton, parts, name):
             scene.append(len(nodes) - 1)
     doc = {"scene": 0, "scenes": [{"nodes": scene}], "nodes": nodes, "meshes": meshes,
            "skins": [{"inverseBindMatrices": ibm, "joints": list(range(len(skeleton.doc["skins"][0]["joints"])))}]}
-    with open(path, "wb") as f:
-        f.write(w.glb(doc))
-
-
-def write_prop(path, parts, name):
-    """A helmet: a still mesh in the head joint's frame (model units), no skin, no shine."""
-    w = _Writer()
-    prims = [w.primitive(p, False) for p in parts if not p["metal"] and p["tris"]]
-    doc = {"scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"name": name, "mesh": 0}],
-           "meshes": [{"primitives": prims}]}
     with open(path, "wb") as f:
         f.write(w.glb(doc))

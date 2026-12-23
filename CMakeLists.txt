@@ -27,16 +27,19 @@ if(NOT OpenRACMod_DIR)
 endif()
 find_package(OpenRACMod 1.20 REQUIRED)
 
-openrac_add_mod(model_swap MANIFEST openrac-mod.json SOURCES src/model_swap.c src/wrench.c)
+openrac_add_mod(model_swap MANIFEST openrac-mod.json SOURCES src/model_swap.c)
 
-# The manifest's "assets" folder (written on the player's computer but for its README and the Import Looks
-# tool; a release carries only the manifest, the library, README/LICENSE and the assets folder), packaged
-# without what a run of the tool leaves in its folder (the paths it remembers, its fallback imports).
+# The manifest's "assets" folder (written on the player's computer but for its README, Showroom Silver's
+# picture, the Import Looks tool and the Slim's Customs page; a release carries only the manifest, the
+# library, README/LICENSE and the assets folder), packaged without what a run of the tool leaves in its
+# folder (the paths it remembers, its fallback imports).
 get_target_property(package_dir model_swap OPENRAC_MOD_PACKAGE_DIR)
 set(tool_dir "${package_dir}/assets/Import Looks")
 add_custom_command(TARGET model_swap POST_BUILD
   COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_SOURCE_DIR}/assets/README.txt" "${package_dir}/assets/README.txt"
+  COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_SOURCE_DIR}/assets/showroom_silver.png" "${package_dir}/assets/showroom_silver.png"
   COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets/Import Looks" "${tool_dir}"
-  COMMAND "${CMAKE_COMMAND}" -E rm -rf "${tool_dir}/openrac-path.txt" "${tool_dir}/uya-iso.txt"
+  COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets/customs" "${package_dir}/assets/customs"
+  COMMAND "${CMAKE_COMMAND}" -E rm -rf "${tool_dir}/openrac-path.txt" "${tool_dir}/uya-iso.txt" "${tool_dir}/dl-iso.txt" "${tool_dir}/msf-folder.txt"
           "${tool_dir}/Model Swap Imports" "${tool_dir}/__pycache__"
   VERBATIM)

@@ -2,12 +2,12 @@
   "format": 2,
   "id": "rac2-model-swap-framework",
   "name": "Model Swap Framework",
-  "version": "2.1.29",
+  "version": "3.0.0",
   "author": "Slim Cognito",
-  "description": "Import skins and armors from UYA, swap between looks you own at Cosmetics Stations, swap wrenches at your ship, buy armor in arena menus and even use Carbonox and Infernox without helmets!",
+  "description": "Import skins and armors from UYA and Deadlocked, swap between looks you own at Cosmetics Stations, swap wrenches at your ship, buy armor in arena menus, paint the Star Explorer and Ratchet's looks with Slim's Customs (the mod's page in the launcher), and start a New Game with the Showroom Star Explorer or the Aphelion.",
   "license": "MIT",
   "type": "native",
-  "api": "1.16",
+  "api": "1.43",
   "games": {
     "rac2": [
       "ntsc",
@@ -15,17 +15,138 @@
       "pal"
     ]
   },
-  "plugin": {
-    "windows-x86_64": "lib/windows-x86_64/model_swap.dll"
-  },
   "hooks": [
     "rac2.text.by_id",
     "rac2.player.take_damage",
     "rac2.player.update",
     "rac2.armor_vendor.build_list",
     "rac2.armor_vendor.buy",
-    "rac2.vendor.preview"
+    "rac2.vendor.preview",
+    "rac2.ship_vendor.buy",
+    "rac2.save.new_game",
+    "rac2.combat.get_hit"
   ],
   "multiplayer": "solo",
-  "assets": "assets"
+  "assets": "assets",
+  "tool": {
+    "page": "assets/customs/index.html"
+  },
+  "settings": [
+    {
+      "key": "starting_ship",
+      "name": "Starting Ship",
+      "type": "choice",
+      "default": "star_explorer",
+      "section": "Starting Ship",
+      "choices": [
+        {
+          "value": "star_explorer",
+          "name": "Star Explorer (Default)"
+        },
+        {
+          "value": "showroom",
+          "name": "Showroom Star Explorer"
+        },
+        {
+          "value": "aphelion",
+          "name": "Aphelion"
+        }
+      ],
+      "description": "The ship a New Game starts with. Showroom Star Explorer: Showroom Silver and a lot of the game's buyable upgrades by default. Aphelion: the Star Explorer can be purchased and swapped to for 0 Raritanium at the Ship Shack."
+    },
+    {
+      "key": "gc_paint_price",
+      "name": "GC ship paints",
+      "type": "choice",
+      "default": "raritanium",
+      "section": "Ship Paint Prices",
+      "choices": [
+        {
+          "value": "raritanium",
+          "name": "5 Raritanium"
+        },
+        {
+          "value": "bolts",
+          "name": "500 Bolts"
+        },
+        {
+          "value": "free",
+          "name": "Free"
+        }
+      ],
+      "description": "The price of each of the game's own ship paints"
+    },
+    {
+      "key": "uya_paint_price",
+      "name": "UYA ship paints",
+      "type": "choice",
+      "default": "raritanium",
+      "section": "Ship Paint Prices",
+      "choices": [
+        {
+          "value": "raritanium",
+          "name": "5 Raritanium"
+        },
+        {
+          "value": "bolts",
+          "name": "500 Bolts"
+        },
+        {
+          "value": "free",
+          "name": "Free"
+        }
+      ],
+      "description": "The price of each imported Up Your Arsenal ship paint"
+    },
+    {
+      "key": "aphelion_gc_paint_price",
+      "name": "Aphelion: GC ship paints",
+      "type": "choice",
+      "default": "raritanium",
+      "section": "Ship Paint Prices",
+      "choices": [
+        {
+          "value": "raritanium",
+          "name": "5 Raritanium"
+        },
+        {
+          "value": "bolts",
+          "name": "500 Bolts"
+        },
+        {
+          "value": "free",
+          "name": "Free"
+        }
+      ],
+      "description": "The price of each game paint while the Aphelion is worn"
+    },
+    {
+      "key": "aphelion_uya_paint_price",
+      "name": "Aphelion: UYA ship paints",
+      "type": "choice",
+      "default": "raritanium",
+      "section": "Ship Paint Prices",
+      "choices": [
+        {
+          "value": "raritanium",
+          "name": "5 Raritanium"
+        },
+        {
+          "value": "bolts",
+          "name": "500 Bolts"
+        },
+        {
+          "value": "free",
+          "name": "Free"
+        }
+      ],
+      "description": "The price of each UYA paint while the Aphelion is worn"
+    }
+  ],
+  "conflicts": [
+    {
+      "id": "rac2-showroom-star-explorer",
+      "reason": "Showroom Star Explorer is part of Model Swap Framework now: turn it off"
+    }
+  ]
 }
