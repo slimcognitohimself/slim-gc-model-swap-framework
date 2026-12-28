@@ -43,8 +43,8 @@
 #define LOOK_LIMIT_LIFTS 1
 #endif
 
-OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "3.0.0")
-#define VERSION_LINE "Model Swap Framework 3.0.0 loaded"
+OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "3.0.1")
+#define VERSION_LINE "Model Swap Framework 3.0.1 loaded"
 
 /* Each disc's addresses (picked at load by api->version). Fixed: the same in every level. */
 typedef struct {

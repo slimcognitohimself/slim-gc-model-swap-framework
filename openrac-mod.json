@@ -2,7 +2,7 @@
   "format": 2,
   "id": "rac2-model-swap-framework",
   "name": "Model Swap Framework",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "author": "Slim Cognito",
   "description": "Import skins and armors from UYA and Deadlocked, swap between looks you own at Cosmetics Stations, swap wrenches at your ship, buy armor in arena menus, paint the Star Explorer and Ratchet's looks with Slim's Customs (the mod's page in the launcher), and start a New Game with the Showroom Star Explorer or the Aphelion.",
   "license": "MIT",

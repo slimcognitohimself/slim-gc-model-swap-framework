@@ -960,6 +960,7 @@ async function showLook(key) {
   let model = S.lookModels.get(key);
   if (!model) {
     model = loadGLB(await lookFile(look, `mobys/moby_${look.cls}.glb`), key);
+    model.prims = model.prims.map(unwrapped); // 3.0.1: textures past 0 to 1 (Carbonox, Magnaplate, Adamantine...) paint too
     for (const p of model.prims) {      // drawn in its model units: only the camera cares
       p.surf = unpaintable(p.image) ? null : `${key}|${p.image}`;
       if (p.surf && !S.surfs.has(p.surf)) {
@@ -1126,21 +1127,26 @@ function aphShown(s) {                       // her colours with the layer under
   s.base = s.orig = { tex: out, w: APH_RES, h: APH_RES };
 }
 const aphPNG = (item, n) => loadPNG({ id: `${item.id}-t${n}`, parts: item.layers[n].parts });
-// Her texture coordinates run past 0 to 1 (the game wraps them: her two halves share texels). The brush, the
-// images and the selections draw into a texture by its coordinates, so each triangle is moved back into 0 to 1 by
-// whole textures, a vertex copied where triangles in different wraps share it. She looks the same.
+// Texture coordinates can run past 0 to 1: the game wraps them (the Aphelion's two halves share texels; many of
+// Ratchet's looks, the game's own among them, sit a whole texture or more over). The brush, the images and the
+// selections draw into a texture by its coordinates, so each triangle is moved back into 0 to 1 by whole textures, a
+// vertex copied where triangles in different wraps share it; one still past an edge is drawn once more from the other
+// side, onto the texels it wraps onto. It looks the same.
 function unwrapped(p) {
-  const uv = [], P = [], N = [], idx = new Uint32Array(p.idx.length), at = new Map();
+  const uv = [], P = [], N = [], idx = [], at = new Map();
+  const vertex = (v, cu, cv) => {
+    const key = `${v},${cu},${cv}`;
+    if (!at.has(key)) { at.set(key, uv.length / 2); uv.push(p.uv[v * 2] - cu, p.uv[v * 2 + 1] - cv); P.push(p.P[v * 3], p.P[v * 3 + 1], p.P[v * 3 + 2]); N.push(p.N[v * 3], p.N[v * 3 + 1], p.N[v * 3 + 2]); }
+    return at.get(key);
+  };
   for (let i = 0; i < p.idx.length; i += 3) {
-    const t = [p.idx[i], p.idx[i + 1], p.idx[i + 2]];
-    const cu = Math.floor(t.reduce((a, v) => a + p.uv[v * 2], 0) / 3), cv = Math.floor(t.reduce((a, v) => a + p.uv[v * 2 + 1], 0) / 3);
-    t.forEach((v, k) => {
-      const key = `${v},${cu},${cv}`;
-      if (!at.has(key)) { at.set(key, uv.length / 2); uv.push(p.uv[v * 2] - cu, p.uv[v * 2 + 1] - cv); P.push(p.P[v * 3], p.P[v * 3 + 1], p.P[v * 3 + 2]); N.push(p.N[v * 3], p.N[v * 3 + 1], p.N[v * 3 + 2]); }
-      idx[i + k] = at.get(key);
-    });
+    const t = [p.idx[i], p.idx[i + 1], p.idx[i + 2]], us = t.map((v) => p.uv[v * 2]), vs = t.map((v) => p.uv[v * 2 + 1]);
+    const cu = Math.floor((us[0] + us[1] + us[2]) / 3), cv = Math.floor((vs[0] + vs[1] + vs[2]) / 3);
+    const du = [0, ...(Math.min(...us) < cu ? [-1] : []), ...(Math.max(...us) > cu + 1 ? [1] : [])];
+    const dv = [0, ...(Math.min(...vs) < cv ? [-1] : []), ...(Math.max(...vs) > cv + 1 ? [1] : [])];
+    for (const a of du) for (const b of dv) for (const v of t) idx.push(vertex(v, cu + a, cv + b));
   }
-  return { ...p, P: new Float32Array(P), N: new Float32Array(N), uv: new Float32Array(uv), idx };
+  return { ...p, P: new Float32Array(P), N: new Float32Array(N), uv: new Float32Array(uv), idx: new Uint32Array(idx) };
 }
 // The paint under her strokes: "o" her Original Colors, "l:<key>" a paint MSF draws anew, "j:<id>" a paint job of hers.
 async function aphBase(key) {
