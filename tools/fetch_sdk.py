@@ -52,8 +52,10 @@ def say(text: str) -> None:
 
 def git(*args: str | Path) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(["git", *map(str, args)], capture_output=True, text=True,
-                              env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+        # No automatic maintenance: git runs it in the background after a fetch (2.4x), and it would still be
+        # writing in the temporary folder as that is deleted (a GitHub runner's build failed so).
+        return subprocess.run(["git", "-c", "maintenance.auto=false", "-c", "gc.auto=0", *map(str, args)],
+                              capture_output=True, text=True, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
     except FileNotFoundError:
         raise SystemExit("fetch_sdk: needs git (https://git-scm.com) on PATH") from None
 
@@ -65,8 +67,11 @@ def last_line(out: subprocess.CompletedProcess) -> str:
 def remove(path: Path) -> None:
     """Delete a folder, git's read-only files too (Windows refuses those otherwise)."""
     def retry(func, name, _exc) -> None:
-        os.chmod(name, stat.S_IWRITE)
-        func(name)
+        try:
+            os.chmod(name, os.stat(name).st_mode | stat.S_IWRITE)  # writable, keeping a folder's other bits
+            func(name)
+        except FileNotFoundError:  # gone already
+            pass
     if path.exists():
         shutil.rmtree(path, **({"onexc": retry} if sys.version_info >= (3, 12) else {"onerror": retry}))
 
