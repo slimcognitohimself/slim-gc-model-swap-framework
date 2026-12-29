@@ -17,6 +17,9 @@
 #define STATION_REACH 4.0f /* the vendor's own reach (megacorp_vendor_update: 4 across, 2 up or down) */
 #define PAD_TRIANGLE 0x10u /* report[1] */
 #define STATIONS_A_LEVEL 4
+/* 3.1.1: the stations are made the frame the level's own vendor is there (in its landing too: no popping in), or this
+ * many frames in when it has none; before, 30 frames into play. */
+#define STATION_WAIT 30
 #define SROWS_MAX 64
 #define WRENCH_LENGTH 7.0f /* the preview's wrench, in Ratchet's model units (he is about 9.7 tall) */
 #define WRENCH_VIEW 1.615f /* the preview's wrench this many times its own size (2.13.29 1.9, user: nearly twice; 2.13.30
@@ -83,6 +86,10 @@ static uint32_t moby_base(void) { return rd32(g_api->relocate_data(D->mobys)); }
 static uint32_t moby_addr(int slot) { return moby_base() + 0x100u * (uint32_t)slot; }
 
 static int g_st_level = -2, g_st_wait;
+static uint32_t g_st_loads = 0xFFFFFFFFu; /* 3.1.1: the level load (play_status.loads) the stations were made in */
+/* 3.1.1: where the stations are there and run: in play (game mode 0) and the level's scenes (2 and 6: a landing,
+ * getting in or out of the ship, a cutscene), as the level's own vendors are. */
+static int stations_live(uint32_t mode) { return mode == 0 || mode == 2 || mode == 6; }
 static int g_st_n, g_st_slot[STATIONS_A_LEVEL];
 /* A station's own update (moby +0x64), kept while the mod runs it instead (+0x64 0: the game skips it); 0
  * while the game's runs (starting up, and its menu). */
@@ -105,9 +112,25 @@ static uint32_t station_moby(int k) {
     uint32_t m = moby_addr(g_st_slot[k]);
     return in_ram(m) && in_ram(m + 0xFFu) ? m : 0;
 }
+/* 3.1.2: each station's pvars, game memory of the mod's own. The game gives a spawned moby 0x80 bytes of them, its
+ * slot's block of the pool (CreateMoby), and the vendor's are 0xA0 (MegacorpVendor11Vars: glow +0x90, bit +0x94,
+ * hide_when_done +0x98), so a station's last 0x20 were the next slot's first: on Tabora the mining vehicle's marker
+ * (class 2456, made as he boards it) found its owner, +0x10, as the station's glow, the vehicle's address taken down
+ * 0.1 to -0.1 (0xBDCCCCCD), and read it: the crash entering it (the user, 29 Dec). */
+#define STATION_PVARS 0xA0u
+static uint32_t g_st_pvars; /* the block for STATIONS_A_LEVEL stations, 16-aligned (the game moves them 16 at a time) */
+static uint32_t station_pvars_block(void) {
+    static char text[STATIONS_A_LEVEL * STATION_PVARS + 16];
+    uint32_t a, k;
+    for (k = 0; k < sizeof text - 1; k++) text[k] = (char)('a' + k % 19); /* like no other text of the mod's */
+    text[k] = 0;
+    a = g_api->guest_text ? (uint32_t)g_api->guest_text(g_mod, text) : 0; /* the same each time, once made */
+    return g_st_pvars = a ? (a + 15u) & ~15u : 0;
+}
+static int station_pvars(uint32_t v) { return g_st_pvars && v >= g_st_pvars && v < g_st_pvars + STATIONS_A_LEVEL * STATION_PVARS; }
 static uint32_t station_vars(int k) {
     uint32_t m = station_moby(k), v = m ? rd32(m + 0x68) : 0;
-    return in_ram(v) ? v : 0;
+    return in_ram(v) || station_pvars(v) ? v : 0;
 }
 
 static int g_beam_done = -1; /* the level the beam's colours were looked for on (beam_find); -1 again as the
@@ -117,8 +140,9 @@ static float g_av_at[AV_MAX][2]; /* the level's armor vendors (mode 2), across, 
 static int g_av_n, g_beam_busy;  /* busy: a beam was up at the last look (looked at till none is, near or not) */
 static void beam_find(void);
 
-/* The level's stations, spawned once play starts: a placed vendor's pose (its scale), at each place. */
-static void stations_spawn(void) {
+/* The level's stations: a placed vendor's pose (its scale), at each place. 0 with none made while the level's own
+ * vendor isn't there yet, unless `anyway` (3.1.1). */
+static int stations_spawn(int anyway) {
     int i, k, n = list_mobys(), ref = -1;
     openrac_moby pose;
     float face; /* the placed vendor's, kept: moby_spawn runs the game's code, after which the list isn't read */
@@ -132,6 +156,7 @@ static void stations_spawn(void) {
             g_av_at[g_av_n][0] = g_list[i].position[0], g_av_at[g_av_n++][1] = g_list[i].position[1];
     }
     if (ref >= 0) pose = g_list[ref];
+    else if (!anyway) return 0;
     else {
         for (i = 0; i < (int)(sizeof pose / 4); i++) ((uint32_t*)&pose)[i] = 0;
         pose.scale = 0.06f; /* the placed vendors' */
@@ -140,6 +165,10 @@ static void stations_spawn(void) {
     pose.size = sizeof pose;
     g_st_n = 0;
     g_beam_done = -1; /* its colours looked at again */
+    if (!station_pvars_block()) {
+        WARN("no Cosmetics Stations here: no game memory for them (the mod's text memory is full)");
+        return 1;
+    }
     for (k = 0; k < PLACES_N && g_st_n < STATIONS_A_LEVEL; k++) {
         if (PLACES[k].level != g_level) continue;
         pose.position[0] = PLACES[k].at[0], pose.position[1] = PLACES[k].at[1], pose.position[2] = PLACES[k].at[2];
@@ -153,10 +182,16 @@ static void stations_spawn(void) {
             WARN("a Cosmetics Station could not be made here (this level has no vendor class)");
             continue;
         }
+        { /* 3.1.2: its pvars the mod's (before its first update, which makes its logo and points it at them) */
+            uint32_t v = g_st_pvars + STATION_PVARS * (uint32_t)g_st_n, i;
+            for (i = 0; i < STATION_PVARS; i += 4) wr32(v + i, 0);
+            wr32(moby_addr(g_st_slot[g_st_n]) + 0x68, v);
+        }
         g_st_n++;
     }
     g_beam_busy = 0;
     if (g_st_n) logf_(OPENRAC_LOG_INFO, "Cosmetics Stations here: ", g_st_n, ""), beam_find(); /* its one search, now */
+    return 1;
 }
 
 /* Ratchet's feet (his moby's place) and facing, from the moby the player controls. */
@@ -268,9 +303,10 @@ static void stations_beams(void) {
 static void stations_beam_after(void) {
     int k, lv;
     for (k = 0; k < g_hide_n; k++)
-        if (in_ram(g_hide_v[k] + 0x93u) && rdf(g_hide_v[k] + 0x90) == 0.0f) wrf(g_hide_v[k] + 0x90, g_hide_g[k]);
+        if ((in_ram(g_hide_v[k] + 0x93u) || station_pvars(g_hide_v[k])) && rdf(g_hide_v[k] + 0x90) == 0.0f)
+            wrf(g_hide_v[k] + 0x90, g_hide_g[k]);
     g_hide_n = 0;
-    if (g_beam_frame == g_frame - 1u || !g_beam_n || !A_GAME_MODE || rd32(A_GAME_MODE) != 0) return;
+    if (g_beam_frame == g_frame - 1u || !g_beam_n || !A_GAME_MODE || !stations_live(rd32(A_GAME_MODE))) return;
     if ((lv = level_now()) < 0 || g_beam_done != lv) return;
     if ((g_beam_busy || beams_near()) && armor_beam_up()) beam_colour(BEAM_GAME);
 }
@@ -349,21 +385,22 @@ static void approach_speed(void) {
         g_speed_original();
     if (keep) helmet_kept(rec, req);
     space_flames_tick(); /* the space fights' engine flames (the mobys' updates, before his, register them) */
-    if (g_st_n && A_GAME_MODE && rd32(A_GAME_MODE) == 0) {
+    if (g_st_n && A_GAME_MODE && stations_live(rd32(A_GAME_MODE))) {
         stations_run();
-        stations_beams(); /* 2.13.39: armor vendors' beams never green (in play only, as the stations run) */
+        stations_beams(); /* 2.13.39: armor vendors' beams never green (where the stations run) */
     }
 }
 
 static void stations_keep(void) {
-    int k, s, press = g_tri_down && !g_tri_was, playing = 1;
+    int k, s, press = g_tri_down && !g_tri_was, playing = 1, scene = 0;
     float at[3], face;
     g_tri_was = g_tri_down;
     g_near = -1;
     { /* paused, a dialog: the stations wait, as the game's vendors do */
         openrac_play_status ps;
         ps.size = sizeof ps;
-        if (g_api->play_status(&ps) == OPENRAC_HOOK_OK && ps.phase != OPENRAC_PLAY_PLAYING) playing = 0;
+        if (g_api->play_status(&ps) == OPENRAC_HOOK_OK && ps.phase != OPENRAC_PLAY_PLAYING)
+            playing = 0, scene = ps.phase == OPENRAC_PLAY_SCENE; /* 3.1.1: a scene: they run, no prompt */
     }
     for (k = 0; k < g_st_n; k++) {
         uint32_t m = station_moby(k), v, u;
@@ -372,7 +409,7 @@ static void stations_keep(void) {
         if (!m) continue; /* its slot outside game memory (never in play so far): this frame left out */
         if (rd16(m + 0xAA) != 11) { /* the level's mobys were made again (a death): the stations too */
             g_st_n = 0;
-            g_st_wait = 30;
+            g_st_wait = STATION_WAIT;
             return;
         }
         if (!(v = station_vars(k))) continue;
@@ -388,9 +425,10 @@ static void stations_keep(void) {
             if (s >= 3 || g_sess) { /* its menu: the game runs it again, as it opens and closes it */
                 wr32(m + 0x64, g_st_update[k]);
                 g_st_update[k] = 0;
-            } else if (playing) {
+            } else if (playing || scene) {
                 stations_run(); /* if the hero's update didn't this tick (no hook point, or a state of his
                                  * without it): after the tick, the beam left out this once */
+                if (!playing) continue;
                 s = rd8(m + 0x20);
                 if (here && s == 2) { /* its prompt whichever way Ratchet faces, Triangle as the vendor's own */
                     notice_fn notice = (notice_fn)level_fn(D->notice);
@@ -403,7 +441,7 @@ static void stations_keep(void) {
         }
         /* the game runs it (starting up, its menu): the armor vendor's mode, for its menu */
         if (s >= 2) wr32(v + 0x94, 2);
-        if (s == 2 && here && !g_sess) {
+        if (s == 2 && here && playing && !g_sess) {
             notice_fn notice = (notice_fn)level_fn(D->notice);
             g_near = k;
             if (notice && notice(1, D->armor_prompt, 1) && press) wr8(m + 0x20, 4);
@@ -418,7 +456,7 @@ static void stations_keep(void) {
         static int said = -2, was = -1;
         uint32_t code = 0;
         for (k = 0; k < g_st_n && !code; k++) code = g_st_update[k];
-        if (code && playing) {
+        if (code && (playing || scene)) {
             vendor_pace_find(g_level, code, D == &DISCS[2] ? 0x1AF070u : 0x1AEFF0u);
             if (said != g_level || was != g_vp_ok) {
                 said = g_level, was = g_vp_ok;
@@ -1241,15 +1279,23 @@ static void stations_play_frame(int mode) {
     }
     if (g_level != g_st_level) {
         g_st_level = g_level;
-        g_st_n = 0, g_near = -1, g_st_wait = 30;
+        g_st_n = 0, g_near = -1, g_st_wait = STATION_WAIT;
     }
-    if (mode != 0) {
+    if (!stations_live((uint32_t)mode)) {
         g_near = -1;
         return;
     }
-    if (g_st_wait > 0 && --g_st_wait == 0) stations_spawn();
+    { /* 3.1.1: a level loaded or made again (a death): its mobys and the stations gone, made again at once */
+        openrac_play_status ps;
+        ps.size = sizeof ps;
+        if (g_api->play_status(&ps) == OPENRAC_HOOK_OK) {
+            if (ps.phase == OPENRAC_PLAY_LOADING || ps.phase == OPENRAC_PLAY_FRONT_END) return;
+            if (ps.loads != g_st_loads) g_st_loads = ps.loads, g_st_n = 0, g_near = -1, g_st_wait = STATION_WAIT;
+        }
+    }
+    if (g_st_wait > 0 && stations_spawn(--g_st_wait == 0)) g_st_wait = 0;
     stations_keep();
-    if (press_sq && g_frame - g_ship_frame <= 3 && ship_swap_allowed()) {
+    if (mode == 0 && press_sq && g_frame - g_ship_frame <= 3 && ship_swap_allowed()) {
         request_fn request = (request_fn)level_fn(L_REQUEST);
         g_sel_wrench = wrench_shown();
         rewards_read(); /* what this save has of Slim's Endgame's rewards now */

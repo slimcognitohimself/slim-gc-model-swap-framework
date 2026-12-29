@@ -44,8 +44,8 @@
 #endif
 static int g_limit_lifted; /* lift_look_limit: OpenRAC draws looks past 8 (on its own, or changed in memory) */
 
-OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "3.1.0")
-#define VERSION_LINE "Model Swap Framework 3.1.0 loaded"
+OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "3.1.3")
+#define VERSION_LINE "Model Swap Framework 3.1.3 loaded"
 
 /* Each disc's addresses (picked at load by api->version). Fixed: the same in every level. */
 typedef struct {
@@ -1824,33 +1824,30 @@ static void piece_bangles(uint32_t piece) {
 }
 
 /* 2.13.29: in the game's scenes his update still hides or shows everything he carries (hero_l00_update_frame_2, modes
- * 2 and 6: hero_set_objects_flag_bit when hero +0x22B5 is set, else hero_clear_objects_flag_bit; rac2-decomp
- * L00_002A6DD0.c, L00_002D1ED8*.c), the helmet among them but in mode 2 while the scene has a Ratchet of its own (a
- * class 0 among its actors: the scene places and shows the helmet on him, level_update_glow_objects) and in mode 6
- * while g_exitSceneMode (v1.01 and v2.00 0x152C20, PAL 0x152CA0: OpenRAC's data moves, PAL +0x80 there) is 0 or 3
- * (2.13.31: 2.13.29 read v1.01's place on PAL too). The kept helmet's slot was hidden
- * from that update, so the same is done to it here: without it, it stayed where a scene had last put it once the scene
- * went on without him (taking off from the Ship Shack: the user, 23 Dec). Only in a ship's scene (its actors known,
- * scene_record); elsewhere it is left to the scene as before. */
-static uint32_t scene_record(void);
+ * 2 and 6: hero_hide_mobys when hero +0x22B5 is set, else hero_clear_objects_flag_bit; rac2-decomp
+ * hero_update_frame_2.c, hero_set_objects_flag_bit.c), the kept helmet's slot hidden from it: the same is done to it here,
+ * by his main object (hero +0xC18, hidden or shown first by both). Left alone in mode 6 while g_exitSceneMode (v1.01 and
+ * v2.00 0x152C20, PAL 0x152CA0: OpenRAC's data moves, PAL +0x80 there) is 0 or 3, as the game leaves it then.
+ * 3.1.3 (the user, 30 Dec: helmets still left behind taking off and at teleporters): no longer only in a ship's scene
+ * (scene_record) and never while he drives (+0x22B4): the game hides him and his items each frame in a vehicle
+ * (hero_update_moby_from_hero: the ship he takes off in), and in a scene without a ship. A scene with a Ratchet of its
+ * own (a class 0 actor) places and shows the helmet on him after his update (cutscene_update_frame:
+ * scene_update_hero_items), as the game's own, so it isn't left out there either. Also from on_frame (keep_feet): in the
+ * flight a take-off goes into (UpdatePlaybackScene) his update doesn't run. */
 static void helmet_scene_flag(int mode, uint32_t piece) {
-    uint32_t rec;
-    int i, n, g;
-    if (!in_ram(piece) || rd8(HERO_STATE + 0x22B4u)) return; /* his update went another way */
-    if (rd8(HERO_STATE + 0x22B5u)) {
-        if (mode == 2) {
-            if (!(rec = scene_record())) return;
-            n = (int16_t)rd16(rec + 0x44);
-            for (i = 0; i < n; i++)
-                if ((int16_t)rd16(rd32(rec + 0x18C + 4u * (uint32_t)i) + 0xAA) == 0) return; /* his stand-in's */
-        } else {
+    uint32_t body = rd32(HERO_STATE + 0xC18u);
+    uint16_t f;
+    int g;
+    if (!in_ram(piece) || !in_ram(body)) return;
+    f = rd16(piece + 0x34);
+    if (rd16(body + 0x34) & 1u) {
+        if (mode == 6) {
             g = (int16_t)rd16(g_api->relocate_data(D == &DISCS[2] ? 0x152CA0u : 0x152C20u));
             if (g == 0 || g == 3) return;
         }
-        if (!(rd16(piece + 0x34) & 1u)) wr16(piece + 0x34, (uint16_t)(rd16(piece + 0x34) | 1u));
-    } else if (mode == 6 || scene_record()) {
-        if (rd16(piece + 0x34) & 1u) wr16(piece + 0x34, (uint16_t)(rd16(piece + 0x34) & ~1u));
-    }
+        if (!(f & 1u)) wr16(piece + 0x34, (uint16_t)(f | 1u));
+    } else if (f & 1u)
+        wr16(piece + 0x34, (uint16_t)(f & ~1u));
 }
 
 /* His update ran with armor 4 (no foot pieces) and his helmet piece hidden from it (its slot, hero +0x12C0, read
@@ -1911,6 +1908,7 @@ static void keep_feet(void) {
     if (g_feet_armor == 4) {
         if (g_piece_wanted && armor_live() == 4 && g_armor_real < 0 && helmet_made(hero)) /* Carbonox: the scene made none */
             piece_bangles(rd32(HERO_STATE + 0x12C0u));
+        if (g_piece_wanted) helmet_scene_flag(mode, rd32(HERO_STATE + 0x12C0u)); /* 3.1.3: frames without his update */
         for (k = 0; k < 2; k++) {
             uint32_t at = HERO_STATE + 0x1270u + 4u * (uint32_t)k, p = rd32(at);
             if (!hero_piece(p, hero) || (slot = g_api->moby_slot_of(p)) < 0) continue;
