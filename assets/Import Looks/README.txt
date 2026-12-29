@@ -3,9 +3,8 @@ Model Swap Framework: Import Looks
 
 Brings Ratchet's looks from your own Ratchet & Clank 3 / Up Your Arsenal disc (and Ratchet: Deadlocked /
 Ratchet: Gladiator disc, if you have one) into Model Swap Framework,
-with the helmets of its Helmet option and the armors' colours. Windows, Linux and Steam Deck (on ARM and Mac, where
-OpenRAC can't draw more looks yet, the looks are left out, with a note; the ships and the rest still come in). Nothing
-from another game ships with the mod: the tool reads your discs on your computer, and nothing is sent anywhere.
+with the helmets of its Helmet option and the armors' colours. Windows, Linux and Steam Deck. Nothing from another game ships
+with the mod: the tool reads your discs on your computer, and nothing is sent anywhere.
 
 1. Start Going Commando with the mod on: while there are no imports yet, this tool opens on its own
    (Steam Deck: start it from Desktop Mode this first time, so its window can open). Or run it from this

@@ -448,6 +448,23 @@ static void customs_list(void) {
         wr32(ui + V_CURSOR, (uint32_t)(n > 0 ? n - 1 : 0));
 }
 
+/* 3.1.0: OpenRAC from 27 Dec 2026 (#1217) compares bits 16-23 with a paint row's as it builds its list, so with a
+ * ship's code in bits 21-23 it lists the paint worn too: taken out, as it is under the Star Explorer (where a new paint
+ * is worn over it, customs_carrier_back wants it listed: left). */
+static void customs_worn_out(void) {
+    uint32_t ui = vendor_at(), list = ui + V_ENTRIES, w = ship_word(), count = rd32(ui + V_COUNT), at, k;
+    int cursor = (int32_t)rd32(ui + V_CURSOR);
+    if (!(w & SHIP_BITS) || ((w >> 24) && g_paint_count) || rd32(ui + V_MODE) != 2 || count > ENTRIES_MAX) return;
+    for (at = 0; at < count; at++) {
+        uint32_t e = list + ENTRY_BYTES * at;
+        if (rd32(e + 8) == SHIP_PAINT_MASK && rd32(e + 12) == (w & SHIP_PAINT_MASK) && rd32(e + 24) < SHIP_TEXT) break;
+    }
+    if (at == count) return;
+    for (k = at * ENTRY_BYTES; k + ENTRY_BYTES < count * ENTRY_BYTES; k += 4) wr32(list + k, rd32(list + k + ENTRY_BYTES));
+    wr32(ui + V_COUNT, count - 1);
+    if (cursor > (int)at || (cursor == (int)at && at == count - 1 && cursor > 0)) wr32(ui + V_CURSOR, (uint32_t)(cursor - 1));
+}
+
 /* The game's paint worn under a new one is fitted as far as the game knows, so its own list leaves it out:
  * put back (from the option table's row for it, as the game would list it) for a way back to it. */
 static void customs_carrier_back(void) {
@@ -525,7 +542,9 @@ static void customs_buy_mark(void) {
         return;
     }
     if (rd32(e + 8) != SHIP_PAINT_MASK) return;
-    w = rd32(ui + V_EQUIP) & 0x00FFFFFFu;
+    /* 3.1.0: the ship worn kept. OpenRAC from 27 Dec 2026 (#1217) reads the paint as bits 16-23, so its preview word
+     * comes with bits 21-23 cleared (buying a paint took the Aphelion off); before, they came as worn. */
+    w = (rd32(ui + V_EQUIP) & 0x001FFFFFu) | (ship_word() & SHIP_BITS);
     if (g_customs && id > PAINT_TEXT && id < PAINT_TEXT + 256) w |= (id - PAINT_TEXT) << 24;
     wr32(ui + V_EQUIP, w);
 }
@@ -626,6 +645,7 @@ static void customs_preview_before(void) {
     if (!shack_menu()) return;
     if (g_customs) customs_list();
     else {
+        if (ships_made()) customs_worn_out();
         showroom_list();
         if (g_paint_count) customs_carrier_back();
     }

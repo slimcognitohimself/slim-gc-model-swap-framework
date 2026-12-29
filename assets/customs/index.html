@@ -63,8 +63,6 @@
   #iconprev { width:64px; height:59px; }
   body.ratchet .ship-only, body:not(.ratchet) .ratchet-only { display:none !important; }
   body.aph .no-aph, body:not(.aph) .aph-only { display:none !important; }
-  #nolooks, body.ratchet.nolooks #side > :not(h1):not(#tabs):not(#nolooks) { display:none !important; }
-  body.ratchet.nolooks #nolooks { display:block !important; }
   .lib .item { display:flex; align-items:center; gap:6px; padding:4px 0; border-bottom:1px solid var(--line); font-size:13px; margin:3px 0 3px 8px; }
   .lib .item .nm { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .lib .item button { padding:3px 7px; font-size:12px; }
@@ -81,7 +79,6 @@
 <div id="side">
   <h1>Slim's Customs</h1>
   <div id="tabs"><button id="tab-ship" class="on">Ship Shack</button><button id="tab-ratchet">Ratchet's Looks</button><button id="tab-aph" disabled title="Greyed until Model Swap Framework's Import Looks has built the Aphelion (in a browser: open MSF's folder in Ratchet's Looks)">Aphelion</button></div>
-  <div id="nolooks" class="warn"></div>
   <div id="source" class="no-aph">
     <div class="note" id="srcnote"></div>
     <div id="pick">

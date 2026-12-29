@@ -560,14 +560,15 @@ static void add_look_colours(const look_entry* e) {
  * Your Arsenal's, and its multiplayer skins) and Deadlocked Skins (its multiplayer skins). A Deadlocked skin's blue
  * is picked after its red. */
 static const char* const SKIN_GROUPS[3] = {"UYA Skins", "Deadlocked Skins", "Custom Looks"};
-/* 3.0.0 (the user's): where OpenRAC's look limit stays (LOOK_LIMIT_LIFTS unset: Android, ARM Linux, Mac), the looks end
- * on a row that says so in place of the imported looks' (sub 4, More Looks: it picks nothing). */
+/* 3.0.0 (the user's): where OpenRAC's look limit stays (LOOK_LIMIT_LIFTS unset: Android, ARM Linux, Mac, on an OpenRAC from
+ * before 27 Dec 2026, which doesn't draw looks past 8 itself), the looks end on a row that says so in place of the imported
+ * looks' (sub 4, More Looks: it picks nothing). */
 #ifdef __ANDROID__
 #define LOOKS_OFF_ON "Android"
 #else
 #define LOOKS_OFF_ON "this device"
 #endif
-#define LOOKS_OFF "OpenRAC on " LOOKS_OFF_ON " does not have the capacity for more Ratchet looks yet. It will support them in a future update."
+#define LOOKS_OFF "This OpenRAC can't draw more Ratchet looks on " LOOKS_OFF_ON ". Update OpenRAC to use them." /* 3.1.0 */
 static int is_md(const look_entry* l) { return l->id[0] == 'm' && l->id[1] == 'd'; }
 /* Deadlocked's skins: its multiplayer ones (md) and Ninja Ratchet (dn16, 2.12.0: only its armor file has it). */
 static int is_dl_skin(const look_entry* l) { return is_md(l) || (l->id[0] == 'd' && l->id[1] == 'n'); }
@@ -625,7 +626,7 @@ static void rows_looks(void) {
         }
     }
 #ifndef LOOK_LIMIT_LIFTS
-    if (g_srow_n > 0 && g_srow_n < SROWS_MAX) { /* More Looks: its picture the row above's */
+    if (!g_limit_lifted && g_srow_n > 0 && g_srow_n < SROWS_MAX) { /* More Looks (3.1.0: an OpenRAC older than 27 Dec's) */
         g_srows[g_srow_n] = g_srows[g_srow_n - 1];
         g_srows[g_srow_n].sub = 4;
         name_row(g_srow_n++, "More Looks", 0, 0);

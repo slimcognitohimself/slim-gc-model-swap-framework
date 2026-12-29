@@ -40,10 +40,9 @@ come as you buy Going Commando's and Up Your Arsenal's armors.
 
 ## Android, ARM Linux and Mac
 
-OpenRAC on these does not have the capacity for more Ratchet looks yet; it will support them in a future update.
-Until then the imported looks are left out there, and Slim's Customs' Ratchet's Looks tab, the Cosmetics Stations
-(More Looks) and Import Looks say so. Everything else works. Import Looks can't run on Android: for Up Your Arsenal's
-ship paints and the Aphelion there, run it on a Windows or Linux PC and copy the mod's `imports` folder into the mod's
+Everything works on these too, with an OpenRAC from 27 December 2026 or later: OpenRAC draws the extra looks
+itself there. On an older OpenRAC the imported looks are left out, and the Cosmetics Stations' More Looks row says
+why. Import Looks can't run on Android: run it on a computer and copy the mod's `imports` folder into the mod's
 folder on Android (Android's Files app shows OpenRAC's folders: Games holds each game's mods), with the same Going
 Commando disc version on both.
 

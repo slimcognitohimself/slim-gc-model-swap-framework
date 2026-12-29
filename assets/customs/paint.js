@@ -1037,8 +1037,6 @@ function setMode(m) {
     S.cam = S.cams.ship || S.cam; useSurface("ship"); layout(); surfaceUI();
   } else if (m === "aph") {
     S.aphShown = showAphelion().catch((e) => status(`Could not load the Aphelion: ${e.message}`));
-  } else if (S.noLooks) {
-    S.shown = []; draw(); status(S.noLooks);
   } else {
     if (!S.look && S.looks.size) S.look = S.looks.keys().next().value;
     if (S.look) showLook(S.look).catch((e) => status(`Could not load the look: ${e.message}`));
@@ -1898,13 +1896,6 @@ window.addEventListener("resize", resize);
 async function start() {
   resize();
   try { S.info = await host.info(); } catch { S.info = {}; }
-  // 3.0.0: where OpenRAC can't draw more of Ratchet's looks yet (Android; ARM and Mac, by the platform the launcher
-  // runs on: Model Swap Framework lifts the limit only on x86-64 Windows and Linux), Ratchet's Looks says so.
-  const android = S.info.system === "android";
-  if (host.inFrame && (android || /arm|aarch64|mac|iphone|ipad/i.test(navigator.platform || ""))) {
-    S.noLooks = `OpenRAC on ${android ? "Android" : "this device"} does not have the capacity for more Ratchet looks yet. It will support them in a future update.`;
-    $("nolooks").textContent = S.noLooks; document.body.classList.add("nolooks");
-  }
   try { const bg = await host.get("bg"); if (bg === false) setBg(false); } catch { /* shown */ }
   await loadLibrary().catch(() => {});
   for (const item of S.library) await ensureBase(item).catch(() => {});

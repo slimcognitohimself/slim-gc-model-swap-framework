@@ -42,9 +42,10 @@
 #if (defined(__x86_64__) || defined(_M_X64)) && (defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__)))
 #define LOOK_LIMIT_LIFTS 1
 #endif
+static int g_limit_lifted; /* lift_look_limit: OpenRAC draws looks past 8 (on its own, or changed in memory) */
 
-OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "3.0.1")
-#define VERSION_LINE "Model Swap Framework 3.0.1 loaded"
+OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "3.1.0")
+#define VERSION_LINE "Model Swap Framework 3.1.0 loaded"
 
 /* Each disc's addresses (picked at load by api->version). Fixed: the same in every level. */
 typedef struct {
@@ -2279,7 +2280,6 @@ static void on_frame(void* user) {
  * the running program's code, its 8 becomes -1 (7: -2): every look past 0, and 0 still none. In memory
  * only, never the file. Windows and Linux on x86-64 (Steam Deck); elsewhere, or found other than once,
  * nothing is changed and Style is off (OpenRAC's own hero looks change, PR #1142, lifts it everywhere). */
-static int g_limit_lifted;
 #ifdef _WIN32
 __declspec(dllimport) void* __stdcall GetModuleHandleW(const mf_char* name);
 __declspec(dllimport) int __stdcall VirtualProtect(void* at, size_t size, unsigned long protect, unsigned long* old);
@@ -2326,7 +2326,18 @@ static int look_cmp(const uint8_t* c, const uint8_t* end) {
 }
 #endif
 
+/* 3.1.0: OpenRAC draws looks 9-1999 itself since 27 Dec 2026 (PR #1142, develop 962debaf; the interface still 1.43), on
+ * every platform. Its table tells such a port apart: the change after it on develop (#1217, the ship paints) put
+ * vendor_paint_color_set and vendor_row_add at 2000 and 2008 (openrac_api.lock), so a table of 2016 bytes or more is from
+ * after #1142 on every 64-bit build (24 Dec's release: 1904). Then nothing is changed, and the search below (which finds
+ * nothing in such a port) isn't run. */
+#define PORT_LOOKS_SIZE 2016u
 static void lift_look_limit(void) {
+    if (g_api->size >= PORT_LOOKS_SIZE) {
+        g_limit_lifted = 1;
+        LOG("look limit: OpenRAC draws looks 9-1999 itself (nothing changed)");
+        return;
+    }
 #ifdef LOOK_LIMIT_LIFTS
     const uint8_t *text = 0, *end, *found = 0, *c;
     uint32_t count = 0;

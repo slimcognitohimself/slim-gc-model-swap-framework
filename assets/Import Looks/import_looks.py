@@ -11,7 +11,6 @@ import argparse
 import glob
 import json
 import os
-import platform
 import shutil
 import subprocess
 import sys
@@ -28,9 +27,6 @@ import msf_ships as ms  # noqa: E402
 FIXES = mc.read_fixes(HERE / "texture_fixes.bin")  # textures cleaned up by hand (msf_colours)
 
 MOD_ID = "rac2-model-swap-framework"
-# 3.0.0: OpenRAC draws looks past its own eight only where the mod lifts its look limit (x86-64 Windows and Linux).
-# On ARM and Mac Ratchet's looks are left out, with a note; the ships, their paints and the rest come in as ever.
-LOOKS_OFF = sys.platform == "darwin" or platform.machine().lower().startswith(("arm", "aarch"))
 POOL = list(range(6009, 6020)) + list(range(6034, 6256))  # 6020-6032: wrench forms, ship hulls
 COLOUR_POOL = list(range(6256, 8000))  # the armors' colour variants (no game class there)
 PAINT_POOL = list(range(8000, 10000))  # Slim's Customs' ship paints (the levels' classes past 7999 are 100000 on)
@@ -177,7 +173,7 @@ ISOS_SEEN = []
 
 def find_discs(folder=None):
     """Up Your Arsenal and Deadlocked discs in `folder` and every folder inside it (none: beside the tool), and
-    the ones picked by older versions of the tool. None on LOOKS_OFF: they only give looks."""
+    the ones picked by older versions of the tool."""
     found = []
     isos = []
     global ISOS_SEEN
@@ -193,7 +189,7 @@ def find_discs(folder=None):
             pass
     ISOS_SEEN = isos  # the preview disc is looked for among them (msf_preview)
     for iso in isos:
-        v = identify(iso) if iso.is_file() and not LOOKS_OFF else None
+        v = identify(iso) if iso.is_file() else None
         if v is not None and all(iso != f for f, _ in found):
             found.append((iso, v))
     return found
@@ -358,7 +354,7 @@ def read_packs(folder, log):
                 aph = [dict(a, layers={t: files_in[f] for t, f in a.get("layers", {}).items() if f in files_in})
                        for a in data.get("aphelion_paints", [])]  # 2.13.27: the Aphelion's own, as layers
                 looks = [dict(lk, pngs={t: files_in[f] for t, f in lk.get("textures", {}).items() if f in files_in})
-                         for lk in data.get("looks", []) if isinstance(lk, dict) and not LOOKS_OFF]  # 2.13.34: built (pack_looks)
+                         for lk in data.get("looks", []) if isinstance(lk, dict)]  # 2.13.34: built (pack_looks)
                 packs.append({"file": path.relative_to(folder).as_posix(), "name": data.get("name", name),
                               "ship_paints": paints, "aphelion_paints": aph, "looks": looks})
             except (OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
@@ -1473,8 +1469,6 @@ def game_looks(port, out, cat):
 
 
 def run(args, picks, log):
-    if LOOKS_OFF:
-        picks = set()
     mod = find_mod(args.mod)
     port = find_port(args.port, mod)
     if port is None:
@@ -1742,10 +1736,6 @@ def main():
                      "Model Swap Framework, then run Import Looks again."])
         input("\nPress Enter to close.")
         return
-    if LOOKS_OFF:
-        warning_box(["OpenRAC on this device does not have the capacity for more Ratchet looks yet.",
-                     "It will support them in a future update. Ratchet's looks are left out here;",
-                     "the ships, their paints and the rest come in as ever."])
     last_settings = read_settings(mod / "imports") if mod else None
     try:
         last = json.loads((mod / "imports" / CHOICES).read_text(encoding="utf-8")) if mod else {}
@@ -1763,7 +1753,7 @@ def main():
             dl = [d for d in args.discs if d[1].game == "rac4"]
     print("Your folder:", ap_folder or "none")
     port = find_port(args.port, mod)
-    mp_found = not LOOKS_OFF and find_uya_port(port) is not None
+    mp_found = find_uya_port(port) is not None
     uya_pictures = find_uya_paints(port)
     tod = ms.find_tod(ap_folder)
     missing = []
@@ -1788,7 +1778,7 @@ def main():
     else:
         want_uya = False
         missing.append("Up Your Arsenal")
-    if (mp_found or uya_pictures) and not uya and not LOOKS_OFF:
+    if (mp_found or uya_pictures) and not uya:
         missing.append("Up Your Arsenal's disc image (its armors and skins)")
     if want_uya:
         entries = ([(pack, name + ("   (armor)" if n < 5 else "")) for n, (pack, name, *_) in enumerate(UYA)] if uya else []) + \
@@ -1836,7 +1826,7 @@ def main():
             last["dl"] = True
         else:
             last["dl"] = False
-    elif not LOOKS_OFF:
+    else:
         missing.append("Ratchet: Deadlocked / Gladiator")
 
     # Tools of Destruction: the Aphelion, in each paint it can be built in
@@ -1915,11 +1905,11 @@ def main():
     if not mod_found:
         print("Move the imports folder into the Model Swap Framework mod's folder.")
     elif args.from_game:
-        print("\nNow RESTART YOUR GAME to use them: close it, start it again" +
-              ("." if LOOKS_OFF else ", then visit a Cosmetics Station (beside the weapon vendors)."))
+        print("\nNow RESTART YOUR GAME to use them: close it, start it again, then visit a Cosmetics Station"
+              " (beside the weapon vendors).")
     else:
-        print("\nStart your game (or restart it, if it's running) to use them" +
-              ("." if LOOKS_OFF else " at a Cosmetics Station (beside the weapon vendors)."))
+        print("\nStart your game (or restart it, if it's running) to use them at a Cosmetics Station"
+              " (beside the weapon vendors).")
     if missing:
         print()
     for game in missing:
