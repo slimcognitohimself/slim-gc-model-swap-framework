@@ -122,6 +122,10 @@ to get those onto your system yourself. However you do so is up to you.
 Once you've selected any options you want in the installer, it will begin importing. The installer prints everything it's doing
 live, and it will tell you when it's finished and it's safe to close. Once closed, relaunch your game, and enjoy!
 
+If you ever add anything new or get another of the games that MSF supports but you've already ran the installer, you can simply
+locate your install for the mod and open the folder, and you will see an installer with a little Slim's eyes icon. Run it
+and the installer will run again. You may need to point it again to where your new stuff is, though.
+
 ----------
 
 Model Swap Framework is one of the biggest and most complex OpenRAC mods out there, and is being worked on all the time,
