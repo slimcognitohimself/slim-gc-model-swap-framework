@@ -105,7 +105,7 @@ and MSF keeps that same logic.
 
 ----------
 
-**HOW TO USE:**
+### HOW TO USE:
 
 When you install the mod, you aren't quite ready to play just yet.
 
