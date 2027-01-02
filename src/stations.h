@@ -9,7 +9,8 @@
  * The ship: on its "Triangle Enter ship." notice (once the ship is repaired on Tabora, or with Wrench Cheat)
  * the mod adds "Square Swap wrench."; Square opens the armor vendor (as the arenas' Circle) with the
  * Omniwrenches found (each previewed: Import Looks' copy of its model drawn in place of Ratchet), then which
- * one's damage. The vendor's hook points (ArmorVendor_BuildList, _Buy, Vendor_Preview) fill the rows, take a
+ * one's damage (3.8.0: in the picker's layout, picker.h: the wrenches and replacers in tabs, each one's finishes in the
+ * grid, then the damage with its Gold and Platinum buffs). The vendor's hook points (ArmorVendor_BuildList, _Buy, Vendor_Preview) fill the rows, take a
  * pick in place of the purchase dialog and refresh the preview; without them (an older OpenRAC) both are off. */
 
 #define PAD_SQUARE 0x80u /* report[1] */
@@ -22,16 +23,17 @@
 #define STATION_WAIT 30
 #define SROWS_MAX 64
 #define WRENCH_LENGTH 7.0f /* the preview's wrench, in Ratchet's model units (he is about 9.7 tall) */
-#define WRENCH_VIEW 1.615f /* the preview's wrench this many times its own size (2.13.29 1.9, user: nearly twice; 2.13.30
-                            * 15% smaller) */
+#define WRENCH_VIEW 1.4f /* the preview's wrench this many times its own size (2.13.29 1.9, user: nearly twice; 2.13.30
+                          * 15% smaller; 3.8.0 1.4: the picker's window, Ratchet 118 of its 126 tall) */
 #define FACE_VENDOR 99.0f  /* a place's facing: the level's own vendor's (plus what is over 99) */
 
-enum { SESS_NONE, SESS_LOOK, SESS_SKINS, SESS_DUO, SESS_PROT, SESS_HELM, SESS_FEET, SESS_WRENCH, SESS_DMG, SESS_FINISH, SESS_BUFF };
+/* 3.8.0: the wrench menu is the picker's too (its wrench with its finish in the grid, then its damage); the finish and buff
+ * steps are gone */
+enum { SESS_NONE, SESS_LOOK, SESS_PROT, SESS_HELM, SESS_FEET, SESS_WRENCH, SESS_DMG };
 /* v: protection, helmet or wrench; sub: a looks' skins row (1 UYA Skins, 2 Deadlocked Skins: each opens its list) */
 typedef struct { const look_entry* e; int c; int v; int armor; int sub; } srow;
 static srow g_srows[SROWS_MAX];
 static int g_srow_n, g_sess, g_sess_wait, g_sess_written;
-static int g_skin_group; /* the skins' list open: 0 Up Your Arsenal's, 1 Deadlocked's, 2 Slim's Customs packs' */
 typedef struct { int level; float at[3], face; } station_place;
 /* Placed in game (the Vendor Placement Tool): level, Ratchet's feet, the station's facing. Barlow faces as the
  * level's own vendor, turned. The Ship Shack has no vendor class: none there. */
@@ -47,7 +49,8 @@ static const station_place PLACES[] = {
     {9, {480.04f, 249.89f, 409.00f}, 1.59f},   /* Dobbo */
     {11, {381.95f, 329.57f, 98.79f}, 0.15f},   /* Joba */
     {11, {348.79f, 595.85f, 155.47f}, -1.68f},
-    {11, {362.95f, 685.45f, 155.73f}, -0.88f},
+    {11, {362.95f, 685.45f, 156.00f}, -0.88f}, /* 3.4.0: by the arena's Infiltrator lock, on the pad (tie 3212, its
+                                                * top 0.23 above the floor): raised 0.27 so its base clears it */
     {12, {315.42f, 226.48f, 164.91f}, -2.63f}, /* Todano */
     {13, {306.00f, 428.10f, 108.00f}, 0.02f},  /* Boldan */
     {16, {343.11f, 281.78f, 106.00f}, 0.48f},  /* Snivelak */
@@ -96,7 +99,6 @@ static int g_st_n, g_st_slot[STATIONS_A_LEVEL];
 static uint32_t g_st_update[STATIONS_A_LEVEL];
 static int g_near = -1; /* the station whose prompt is up, -1 none */
 static int g_sq_down, g_sq_was, g_x_down, g_x_was, g_tri_down, g_tri_was;
-static int g_back_down, g_back_was, g_back_held; /* Triangle in the skins' list: back to the looks */
 static uint32_t g_ship_frame = 0xFFFFFFF0u; /* the frame the ship's notice was last asked */
 
 static int is_station(uint32_t moby) {
@@ -202,6 +204,8 @@ static int hero_pose(float at[3], float* face) {
     *face = rdf(m + 0xF8);
     return 1;
 }
+
+#include "pods.h" /* 3.2.0: the Up Your Arsenal Armor Vendor, at the same places */
 
 /* The vendors' beam colours (DrawVendorEffects): 9 words for a vendor of any mode but 2, then 9 for mode 2,
  * 0xAABBGGRR, read as each beam is drawn, by the mode (pvars +0x94) its vendor has then. The stations are drawn in
@@ -473,11 +477,14 @@ static void stations_keep(void) {
 
 static srow g_sel_look;
 static int g_sel_prot, g_sel_wrench, g_sel_helmet = 0xFF, g_close_wait;
-static int g_sel_finish, g_sel_dmg = -1, g_sel_buff; /* 2.12.0: the wrench menu's picks before it closes */
+static int g_sel_finish; /* 2.12.0: the wrench menu's picks before it closes (3.8.0: the finish picked with the wrench) */
 static void rewards_read(void); /* rewards.h */
+static int finish_worn(void);
+static int buff_worn(void);
 static uint32_t reward_material(int finish);
 static uint32_t reward_rgb(int finish);
 static char g_row_name[SROWS_MAX][56];
+static uint32_t g_row_key[SROWS_MAX]; /* 3.8.0: each row's icon in the picker's strip (its steps without a grid) */
 
 static const look_entry* game_entry(int n) {
     char id[4] = {'g', 'c', (char)('0' + n), 0};
@@ -579,14 +586,7 @@ static void add_look(const look_entry* e, int c) {
     }
     g_srow_n++;
 }
-/* A look's versions: its colours (Import Looks' recolours), Deadlocked's Duo, a Deadlocked skin's blue. */
 static const look_entry* look_twin(const look_entry* e);
-static int has_versions(const look_entry* e) {
-    int c;
-    for (c = 1; colours_ok() && c < e->colours && c < MAX_COLOURS; c++)
-        if (e->cwhole[c]) return 1;
-    return look_twin(e) != 0;
-}
 static void add_look_colours(const look_entry* e) {
     int c;
     add_look(e, 0);
@@ -594,13 +594,10 @@ static void add_look_colours(const look_entry* e) {
         if (e->cwhole[c]) add_look(e, c);
 }
 
-/* The skins: Import Looks' looks that aren't armors, in two lists of their own (2.11.0, the user's): UYA Skins (Up
- * Your Arsenal's, and its multiplayer skins) and Deadlocked Skins (its multiplayer skins). A Deadlocked skin's blue
- * is picked after its red. */
-static const char* const SKIN_GROUPS[3] = {"UYA Skins", "Deadlocked Skins", "Custom Looks"};
+/* The skins: Import Looks' looks that aren't armors (3.3.0: the picker's tabs, picker.h). */
 /* 3.0.0 (the user's): where OpenRAC's look limit stays (LOOK_LIMIT_LIFTS unset: Android, ARM Linux, Mac, on an OpenRAC from
  * before 27 Dec 2026, which doesn't draw looks past 8 itself), the looks end on a row that says so in place of the imported
- * looks' (sub 4, More Looks: it picks nothing). */
+ * looks' (3.3.0: the picker's description panel says so). */
 #ifdef __ANDROID__
 #define LOOKS_OFF_ON "Android"
 #else
@@ -610,9 +607,6 @@ static const char* const SKIN_GROUPS[3] = {"UYA Skins", "Deadlocked Skins", "Cus
 static int is_md(const look_entry* l) { return l->id[0] == 'm' && l->id[1] == 'd'; }
 /* Deadlocked's skins: its multiplayer ones (md) and Ninja Ratchet (dn16, 2.12.0: only its armor file has it). */
 static int is_dl_skin(const look_entry* l) { return is_md(l) || (l->id[0] == 'd' && l->id[1] == 'n'); }
-/* A skin's list: Up Your Arsenal's (0), Deadlocked's (1), the new looks of Slim's Customs packs (2, pk<slot>: 2.13.34;
- * a pack's look in place of another stays in that one's list). */
-static int skin_group(const look_entry* l) { return is_dl_skin(l) ? 1 : l->id[0] == 'p' && l->id[1] == 'k' ? 2 : 0; }
 static int skin_listed(const look_entry* l) {
     return is_import(l) && !is_dl(l) && tier_of_look(l) < 0 && !(is_md(l) && l->id[6]) && import_owned(l);
 }
@@ -620,64 +614,6 @@ static int name_before(const char* a, const char* b) {
     while (*a && *a == *b) a++, b++;
     return (unsigned char)*a < (unsigned char)*b;
 }
-static void rows_skins(void) { /* UYA's as the catalogue lists them; Deadlocked's by name */
-    static char done[MAX_LOOKS];
-    int k, best;
-    g_srow_n = 0;
-    for (k = 0; k < g_look_count; k++) done[k] = 0;
-    for (;;) {
-        for (best = -1, k = 0; k < g_look_count; k++)
-            if (!done[k] && skin_listed(&g_looks[k]) && skin_group(&g_looks[k]) == g_skin_group &&
-                (best < 0 || (g_skin_group && name_before(g_looks[k].name, g_looks[best].name)))) best = k;
-        if (best < 0) return;
-        done[best] = 1;
-        add_look(&g_looks[best], 0);
-    }
-}
-
-/* Every look owned, in tier order (the game's armors and the imported suits), Deadlocked's armors, then a row that
- * opens each list of skins there are (previewing the one worn, else its first). */
-static void rows_looks(void) {
-    int p, k, g, first, worn;
-    g_srow_n = 0;
-    for (p = 0; p < PROG_COUNT; p++) {
-        if (PROG[p].game >= 0) {
-            if (game_look_owned(PROG[p].game)) add_look(game_entry(PROG[p].game), 0);
-        } else {
-            const look_entry* l = look_id(PROG[p].id);
-            if (l && import_owned(l)) add_look(l, 0);
-        }
-    }
-    for (k = 0; k < g_look_count; k++) /* Deadlocked's armors (their Duos: picked after) */
-        if (is_dl(&g_looks[k]) && !g_looks[k].id[3] && import_owned(&g_looks[k])) add_look(&g_looks[k], 0);
-    for (g = 0; g < 3; g++) {
-        for (first = worn = -1, k = 0; k < g_look_count; k++)
-            if (skin_listed(&g_looks[k]) && skin_group(&g_looks[k]) == g) {
-                if (g_looks[k].slot == g_style) worn = k;
-                if (first < 0 || (g && name_before(g_looks[k].name, g_looks[first].name))) first = k;
-            }
-        if (worn >= 0) first = worn;
-        if (first >= 0 && g_srow_n < SROWS_MAX) {
-            add_look(&g_looks[first], 0);
-            g_srows[g_srow_n - 1].sub = g + 1;
-            name_row(g_srow_n - 1, SKIN_GROUPS[g], 0, 0);
-        }
-    }
-#ifndef LOOK_LIMIT_LIFTS
-    if (!g_limit_lifted && g_srow_n > 0 && g_srow_n < SROWS_MAX) { /* More Looks (3.1.0: an OpenRAC older than 27 Dec's) */
-        g_srows[g_srow_n] = g_srows[g_srow_n - 1];
-        g_srows[g_srow_n].sub = 4;
-        name_row(g_srow_n++, "More Looks", 0, 0);
-    }
-#endif
-}
-/* The looks' row that opens the skins' list `g`, or the last. */
-static int skins_row(int g) {
-    int k;
-    for (k = 0; k < g_srow_n && g_srows[k].sub != g + 1; k++) {}
-    return k < g_srow_n ? k : g_srow_n - 1;
-}
-
 /* A look's other version: a Deadlocked armor's Duo (its co-op colours), a Deadlocked skin's blue; 0 none. */
 static const look_entry* look_twin(const look_entry* e) {
     char id[8] = {'d', 'l', e->id[2], 'd', 0};
@@ -689,25 +625,34 @@ static const look_entry* look_twin(const look_entry* e) {
     }
     return is_dl(e) ? look_id(id) : 0;
 }
-/* A look with versions picked: the look as it is, its colours, its Duo or blue (a Deadlocked skin's: Red, Blue). */
-static void rows_duo(void) {
-    const look_entry* d = look_twin(g_sel_look.e);
-    int gh, cls;
-    g_srow_n = 0;
-    add_look_colours(g_sel_look.e);
-    if (d) add_look(d, 0);
-    if (d && is_md(d)) {
-        cls = row_draw(g_srows[0].e, 0, 0xFF, &gh);
-        name_row(0, g_srows[0].e->name, "Red", cls > 8 ? cls : 0);
-        cls = row_draw(d, 0, 0xFF, &gh);
-        name_row(g_srow_n - 1, g_srows[0].e->name, "Blue", cls > 8 ? cls : 0);
-    }
+#include "icons.h" /* 3.8.0 */
+/* 3.8.0: a look's icon: a game armor's own (the Commando suit's for the Commando armor), else the one Import Looks made
+ * (Up Your Arsenal's or Deadlocked's own, or its head's outline; a Duo's or a blue's its look's), else its row's. */
+static uint32_t look_icon_or(const look_entry* e, uint32_t fallback) {
+    char id[16];
+    int n;
+    if (is_game(e)) return ROW_ICON + (uint32_t)game_number(e);
+    for (n = 0; n < 15 && e->id[n]; n++) id[n] = e->id[n];
+    if ((is_dl(e) && n == 4 && id[3] == 'd') || (is_md(e) && n == 7)) n--; /* dl0d, md2525b: dl0, md2525 */
+    id[n] = 0;
+    return mi_key(id, fallback);
+}
+static uint32_t look_icon_key(const look_entry* e) { return look_icon_or(e, ROW_ICON + (uint32_t)row_armor(e, 0, 0xFF)); }
+/* A protection's icon: its tier's armor (a game armor's, an imported suit's). */
+static uint32_t prot_icon_key(int v) {
+    const look_entry* l;
+    if (v < PROTECT_PROG || v >= PROTECT_PROG + PROG_COUNT) return ROW_ICON + (uint32_t)(v >= 0 && v <= 4 ? v : 0);
+    v -= PROTECT_PROG;
+    if (PROG[v].game >= 0) return ROW_ICON + (uint32_t)PROG[v].game;
+    l = PROG[v].id ? look_id(PROG[v].id) : 0;
+    return l ? look_icon_key(l) : ROW_ICON + 4u;
 }
 
 static void rows_prot(void) {
     int n = protect_list(), k, pct;
     char d[16];
     g_srow_n = 0;
+    mi_begin();
     for (k = 0; k < n && k < SROWS_MAX; k++) {
         g_srows[k] = g_sel_look;
         g_srows[k].v = g_prot_vals[k];
@@ -715,85 +660,209 @@ static void rows_prot(void) {
         d[pct++] = '%';
         d[pct] = 0;
         name_row(k, g_prot_names[k], d, 0);
+        g_row_key[k] = prot_icon_key(g_prot_vals[k]);
         g_srow_n++;
     }
 }
 
-static void rows_helm(void) {
-    int k, gh;
-    g_srow_n = 0;
-    if (!colours_ok() || !g_helmet_count) return;
-    for (k = 0; k <= g_helmet_count && g_srow_n < SROWS_MAX; k++) { /* menu 0 the Commando Helmet, 1 None, k + 1 helmet k */
-        int menu = k == 0 ? 0 : k == 1 ? 1 : k, h = k <= 1 ? (k ? NONE_AT : 0) : k - 1, cls;
+/* --- 3.8.0 (the user's): the helmets, one each in the strip, its other versions in the grid ---------------------- *
+ * The helmets this look may wear (menu values: 0 the Commando Helmet, 1 None, k + 1 helmet k, as before), each in a
+ * group: a helmet and its colours (carbonox, carbonox~1, ~2), Up Your Arsenal's three as one (the same helmet, its light
+ * strip's colours apart: Magnaplate's, Adamantine's and Aegis Mark V's and theirs), a Deadlocked helmet with its Duo's. */
+#define HG_MAX 32
+static int g_hm[SROWS_MAX], g_hm_group[SROWS_MAX], g_hm_n, g_hg_n;
+static char g_hg_base[HG_MAX][16];
+/* Its base key: the key to its '~'; uya for Up Your Arsenal's three, dl<n> for a Duo's; commando and none. */
+static void helm_base(int menu, char out[16], int whole) {
+    static const char* const UYA[3] = {"magnaplate", "adamantine", "aegis"};
+    const char* key = menu == 0 ? "commando" : menu == 1 ? "none" : g_helmet_keys[menu - 1];
+    int n, i;
+    for (n = 0; n < 15 && key[n] && key[n] != '~'; n++) out[n] = key[n];
+    out[n] = 0;
+    if (whole) return;
+    if (n == 4 && out[0] == 'd' && out[1] == 'l' && out[3] == 'd') out[3] = 0;
+    for (i = 0; i < 3; i++)
+        if (same(out, UYA[i])) out[0] = 'u', out[1] = 'y', out[2] = 'a', out[3] = 0;
+}
+/* The menus the look may wear, as rows_helm listed them (2.12.0 on), and their groups. Returns the menus' count. */
+static int helm_menus(void) {
+    int k, g;
+    char base[16];
+    g_hm_n = 0, g_hg_n = 0;
+    if (!colours_ok() || !g_helmet_count) return 0;
+    for (k = 0; k <= g_helmet_count && g_hm_n < SROWS_MAX; k++) { /* menu 0 the Commando Helmet, 1 None, k + 1 helmet k */
+        int menu = k == 0 ? 0 : k == 1 ? 1 : k, h = k <= 1 ? (k ? NONE_AT : 0) : k - 1;
         if (k >= 2 && !helmet_owned(k - 1)) continue;
         if (g_sel_look.e->nohats && h != NONE_AT && g_helmet_kind[h] == 'o') continue; /* 2.12.0: it would float */
         /* a helmet made with this look, drawn apart, or the one it wears itself (the look as it is) */
         if (h != NONE_AT && h != 0 && h != own_helmet(g_sel_look.e, g_sel_look.c) &&
             !(g_sel_look.c ? g_sel_look.e->ccombo[g_sel_look.c][h] : g_sel_look.e->combo[h]) &&
             helmet_apart(g_sel_look.e, h, g_sel_look.c, 0) < 0) continue;
-        g_srows[g_srow_n] = g_sel_look;
-        g_srows[g_srow_n].v = menu;
-        g_srows[g_srow_n].armor = row_armor(g_sel_look.e, g_sel_look.c, menu);
-        cls = row_draw(g_sel_look.e, g_sel_look.c, menu, &gh);
-        name_row(g_srow_n, k == 1 ? "None" : g_helmet_text[k ? k - 1 : 0], 0, cls > 8 ? cls : 0);
-        g_srow_n++;
+        helm_base(menu, base, 0);
+        for (g = 0; g < g_hg_n && !same(g_hg_base[g], base); g++) {}
+        if (g == g_hg_n) {
+            if (g_hg_n >= HG_MAX) continue;
+            copy_to(g_hg_base[g_hg_n++], 16, base);
+        }
+        g_hm[g_hm_n] = menu, g_hm_group[g_hm_n++] = g;
     }
+    return g_hm_n;
+}
+/* A helmet row (menu `menu`) as row r. */
+static void helm_row(int r, int menu) {
+    int gh, cls;
+    g_srows[r] = g_sel_look;
+    g_srows[r].v = menu;
+    g_srows[r].armor = row_armor(g_sel_look.e, g_sel_look.c, menu);
+    cls = row_draw(g_sel_look.e, g_sel_look.c, menu, &gh);
+    name_row(r, menu == 1 ? "None" : g_helmet_text[menu ? menu - 1 : 0], 0, cls > 8 ? cls : 0);
+}
+/* Group g's helmets as the rows (the grid): each of its helmets, then its colours (Magnaplate and its two, Adamantine and
+ * its two, Aegis Mark V and its two). */
+static void rows_helm_group(int g) {
+    int i, j, rank[SROWS_MAX], order[SROWS_MAX], n = 0;
+    char a[16], b[16];
+    g_srow_n = 0;
+    for (i = 0; i < g_hm_n; i++) {
+        if (g_hm_group[i] != g) continue;
+        helm_base(g_hm[i], a, 1);
+        for (j = 0; j < g_hm_n; j++) { /* its own helmet's place: the first of the list with its key to '~' */
+            helm_base(g_hm[j], b, 1);
+            if (same(a, b)) break;
+        }
+        rank[n] = j, order[n++] = i;
+    }
+    for (i = 1; i < n; i++) /* by that place, then as listed */
+        for (j = i; j > 0 && (rank[j - 1] > rank[j] || (rank[j - 1] == rank[j] && order[j - 1] > order[j])); j--) {
+            int t = rank[j]; rank[j] = rank[j - 1], rank[j - 1] = t;
+            t = order[j], order[j] = order[j - 1], order[j - 1] = t;
+        }
+    for (i = 0; i < n && i < 16; i++) helm_row(g_srow_n++, g_hm[order[i]]);
+}
+/* A helmet's two colours for its grid cell (0xRRGGBB, 0x1000000 set when known): its look version's (the armor it comes
+ * with, in that colour; a Duo's own). */
+static void helm_swatch(int menu, uint32_t* a, uint32_t* b) {
+    static const char* const OF[5][2] = {{"carbonox", "gc4"}, {"infernox", "uya4"}, {"magnaplate", "uya1"},
+                                         {"adamantine", "uya2"}, {"aegis", "uya3"}};
+    const char* key = menu >= 2 ? g_helmet_keys[menu - 1] : "";
+    const look_entry* e = 0;
+    char base[16];
+    int i, c = 0;
+    *a = *b = 0;
+    helm_base(menu, base, 1);
+    for (i = 0; key[i] && key[i] != '~'; i++) {}
+    if (key[i] == '~') c = key[i + 1] - '0';
+    for (i = 0; i < 5 && !e; i++)
+        if (same(base, OF[i][0])) e = same(OF[i][1], "gc4") ? game_entry(4) : look_id(OF[i][1]);
+    if (!e && base[0] == 'd' && base[1] == 'l') e = look_id(base);
+    if (!e || c < 0 || c >= MAX_COLOURS) return;
+    *a = e->swatch[c][0], *b = e->swatch[c][1];
+}
+/* A helmet group's icon: GC's Megacorp Helmet for the Commando Helmet and Up Your Arsenal's (the user's), the X for
+ * None, else the one Import Looks made (h:<base>). */
+static uint32_t helm_icon_key(int g) {
+    char name[16] = {'h', ':', 0};
+    const char* b = g_hg_base[g];
+    if (same(b, "commando") || same(b, "uya")) return MI_HELMET_KEY;
+    if (same(b, "none")) return mi_key("x", ROW_ICON + 4u);
+    copy_to(name + 2, 14, b);
+    return mi_key(name, MI_HELMET_KEY);
 }
 
 /* Foot Items: shown (v 0) or invisible (v 1), with the look and helmet picked. */
 static void rows_feet(void) {
     int k, gh;
     g_srow_n = 0;
+    mi_begin();
     for (k = 0; k < 2; k++) {
         g_srows[k] = g_sel_look;
         g_srows[k].v = k;
         g_srows[k].armor = row_armor(g_sel_look.e, g_sel_look.c, g_sel_helmet);
         row_draw(g_sel_look.e, g_sel_look.c, g_sel_helmet, &gh);
         name_row(k, k ? "Invisible" : "Shown", 0, 0);
+        g_row_key[k] = k ? mi_key("x", ROW_ICON + 4u) : MI_BOOTS_KEY; /* 3.8.0 (the user's): the X; the Grindboots */
         g_srow_n++;
     }
 }
 
-static const char* const WRENCH_LABELS[3] = {"Omniwrench 8000", "Omniwrench 10000", "Omniwrench 12000"};
-static const char* const WRENCH_ABOUT[3] = {
-    "Ratchet's trusty old Omniwrench from all the way back on Veldin. Old faithful.",
-    "A hardened, custom Omniwrench found in the caves of Tabora. Packs a punch.",
-    "Thugs-4-Less' experimental Omniwrench, found on their prison ship. Careful with this one."};
-
-/* 2.12.0: the wrench's finish (after the wrench) and its buff (last): the ones this save has (rewards.h). */
-static const char* const FINISH_LABELS[3] = {"Standard", "Gold", "Platinum"};
-static const char* const BUFF_LABELS[3] = {"None", "Gold", "Platinum"};
-static void rows_reward(const char* const* labels) {
-    int v;
+/* --- 3.8.0 (the user's): the wrench menu's wrenches -------------------------------------------------------------- *
+ * A wrench is a row here: its name, its description, its tab (0 Wrenches, 1 Replacers), the game's Omniwrench it is (0-2,
+ * held as the game holds it) or -1 for a replacer (a model drawn over the Omniwrench held: its number, 1 the lightsaber,
+ * saber.h), and its icon (icons.h). Replacers take their damage from the damage step's list, as the Omniwrenches do. To
+ * add one: a row, its model in Import Looks (the catalogue), its drawing (saber.h is the lightsaber's) and its icon. */
+typedef struct {
+    const char* name;
+    const char* about;
+    uint8_t tab;
+    int8_t held;
+    uint8_t replacer;
+    const char* icon;
+} wrench_row;
+static const wrench_row WRENCHES[] = {
+    {"Omniwrench 8000", "Ratchet's trusty old Omniwrench from all the way back on Veldin. Old faithful.", 0, 0, 0, "w0"},
+    {"Omniwrench 10000", "A hardened, custom Omniwrench found in the caves of Tabora. Packs a punch.", 0, 1, 0, "w1"},
+    {"Omniwrench 12000", "Thugs-4-Less' experimental Omniwrench, found on their prison ship. Careful with this one.", 0, 2, 0, "w2"},
+    {"Lightsaber", "The double-edged lightsaber from Up Your Arsenal's cheats.", 1, -1, 1, "w3"},
+};
+#define WRENCH_ROWS ((int)(sizeof WRENCHES / sizeof WRENCHES[0]))
+static const char* const WRENCH_TAB[2] = {"Wrenches", "Replacers"};
+static const char* const FINISH_NAME[3] = {0, "Gold", "Platinum"};
+/* Whether the save may pick wrench w: an Omniwrench found; a replacer whose model Import Looks made (from the start). */
+static int wrench_row_has(int w) {
+    if (w < 0 || w >= WRENCH_ROWS) return 0;
+    if (WRENCHES[w].held >= 0) return WRENCHES[w].held <= wrench_available();
+    return WRENCHES[w].replacer == 1 && g_saber_glb[0][0] && g_saber_bl_ok;
+}
+/* The wrench he holds now, as the menu shows it: the replacer drawn, else the Omniwrench held. */
+static int wrench_row_worn(void) {
+    int w, held = wrench_shown();
+    for (w = 0; w < WRENCH_ROWS; w++)
+        if (WRENCHES[w].held < 0 ? WRENCHES[w].replacer == 1 && saber_wanted() : !saber_wanted() && WRENCHES[w].held == held)
+            return w;
+    return 0;
+}
+/* The finishes of wrench w (the grid): as it comes (the X), then Gold and Platinum once Slim's Endgame has given them. */
+static void rows_wrench_finish(int w) {
+    int f;
     g_srow_n = 0;
-    for (v = 0; v < 3; v++) {
-        if ((v == 1 && !g_wgold) || (v == 2 && !g_wplat)) continue;
-        g_srows[g_srow_n].e = 0;
-        g_srows[g_srow_n].c = 0;
-        g_srows[g_srow_n].v = v;
+    for (f = 0; f < 3; f++) {
+        if ((f == 1 && !g_wgold) || (f == 2 && !g_wplat)) continue;
+        g_srows[g_srow_n].e = 0, g_srows[g_srow_n].c = 0, g_srows[g_srow_n].sub = 0;
+        g_srows[g_srow_n].v = f;
         g_srows[g_srow_n].armor = 4;
-        g_srows[g_srow_n].sub = 0;
-        name_row(g_srow_n, labels[v], 0, 0);
+        name_row(g_srow_n, WRENCHES[w].name, 0, 0);
+        if (f) {
+            int n = str_cat(g_row_name[g_srow_n], 0, 56, WRENCHES[w].name);
+            n = str_cat(g_row_name[g_srow_n], n, 56, " ");
+            str_cat(g_row_name[g_srow_n], n, 56, FINISH_NAME[f]);
+        }
         g_srow_n++;
+    }
+}
+/* The damage step (the user's): each Omniwrench found as it hits, then each again in Gold (twice that) and in Platinum
+ * (four times) once given: v = the Omniwrench (0-2) + 3 x its buff (0 none, 1 Gold, 2 Platinum). */
+static void rows_damage(void) {
+    int b, v, hi = wrench_available();
+    g_srow_n = 0;
+    mi_begin();
+    for (b = 0; b < 3; b++) {
+        if ((b == 1 && !g_wgold) || (b == 2 && !g_wplat)) continue;
+        for (v = 0; v <= hi && v < 3; v++) {
+            int n;
+            g_srows[g_srow_n].e = 0, g_srows[g_srow_n].c = 0, g_srows[g_srow_n].sub = 0;
+            g_srows[g_srow_n].v = v + 3 * b;
+            g_srows[g_srow_n].armor = 4;
+            n = str_cat(g_row_name[g_srow_n], 0, 56, WRENCHES[v].name);
+            if (b) str_cat(g_row_name[g_srow_n], str_cat(g_row_name[g_srow_n], n, 56, " "), 56, FINISH_NAME[b]);
+            g_row_key[g_srow_n] = mi_key(WRENCHES[v].icon, ROW_ICON + 4u);
+            g_srow_n++;
+        }
     }
 }
 static int row_of_value(int v) {
     int r;
     for (r = 0; r < g_srow_n && g_srows[r].v != v; r++) {}
     return r < g_srow_n ? r : 0;
-}
-
-static void rows_wrench(int damage) {
-    int v, hi = wrench_available();
-    g_srow_n = 0;
-    for (v = 0; v <= hi && v < 3; v++) {
-        g_srows[g_srow_n].e = 0;
-        g_srows[g_srow_n].c = 0;
-        g_srows[g_srow_n].v = v;
-        g_srows[g_srow_n].armor = 4;
-        name_row(g_srow_n, WRENCH_LABELS[v], damage ? "damage" : 0, 0);
-        g_srow_n++;
-    }
 }
 
 /* The rows into the vendor (icon, price 0, armor), the cursor on `at`. */
@@ -818,17 +887,14 @@ static void write_rows(int at) {
     g_sess_written = 1;
 }
 
+#include "picker.h" /* 3.3.0: the looks' screen */
+static int g_pk_open_row;
 static void rows_for(int kind) {
     g_sess = kind;
-    if (kind == SESS_LOOK) rows_looks();
-    else if (kind == SESS_SKINS) rows_skins();
-    else if (kind == SESS_DUO) rows_duo();
+    if (pk_grid_step()) g_pk_open_row = pk_open(); /* the look, the helmet, the wrench (3.8.0) */
     else if (kind == SESS_PROT) rows_prot();
-    else if (kind == SESS_HELM) rows_helm();
     else if (kind == SESS_FEET) rows_feet();
-    else if (kind == SESS_FINISH) rows_reward(FINISH_LABELS);
-    else if (kind == SESS_BUFF) rows_reward(BUFF_LABELS);
-    else rows_wrench(kind == SESS_DMG);
+    else rows_damage();
 }
 
 static int session_row(void) {
@@ -839,9 +905,9 @@ static int session_row(void) {
 /* --- the preview ------------------------------------------------------------------------------------ */
 
 #include "wrench_icons.h"
-/* The wrench of the row under the cursor (or the one picked, in the damage step), drawn over the preview
- * window from its picture's runs: its middle at the window's, 200 of the picture's 448 tall, square pixels
- * on the game's 4:3 picture. */
+/* The wrench shown (or the one picked, in the damage step), drawn over the preview window from its picture's runs when
+ * its model can't be: its middle at the window's (3.8.0: the picker's), 110 of the picture's 448 tall, square pixels on
+ * the game's 4:3 picture. */
 /* A picture's colour (0xRRGGBBAA) in a finish: Gold, its lightness in the Gold Devastator's gold; Platinum, grey and
  * lighter. */
 static uint32_t finish_colour(uint32_t c, int f) {
@@ -857,7 +923,7 @@ static uint32_t finish_colour(uint32_t c, int f) {
  * picture's figure (class 0, Ratchet, and his look's class) drawn in the menus as the wrench's model (Import Looks
  * copies the levels' three: catalogue wrench|n|path), upright, its middle at his, at its own size beside him; the
  * figure's other pieces hidden. The pictures above stay for a catalogue without the models (Import Looks not run). */
-static int g_wm_model[3] = {-1, -1, -1}, g_wm_on, g_wm_cls[2];
+static int g_wm_model[6] = {-1, -1, -1, -1, -1, -1}, g_wm_on, g_wm_cls[2]; /* the three wrenches, the lightsaber's finishes */
 static uint32_t g_wm_loads = 0xFFFFFFFFu;
 static void wrench_model_off(void) {
     openrac_moby_model m;
@@ -871,29 +937,56 @@ static void wrench_model_off(void) {
     }
     g_wm_on = 0;
 }
-static int wrench_model_show(int v, int finish) {
-    openrac_moby_model m;
+/* The model of wrench k (0 to 2 the Omniwrenches, 3 to 5 the lightsaber in each finish), made once a level load (3.9.0:
+ * the scenes' wrench too, scene_wrench.h); -1 none. */
+static int wm_handle(int k) {
     openrac_play_status ps;
-    const float s = 0.2083333f / 0.1458333f * WRENCH_VIEW; /* the wrench's class scale over his, enlarged */
-    uint32_t vend = vendor_at(), objects = rd32(vend + 0x2C), o;
-    int count = (int32_t)rd32(vend + 0x34), i, ok = 0;
-    if (v < 0 || v > 2 || !g_wrench_glb[v][0]) return 0;
+    const char* glb = k < 0 || k > 5 ? "" : k >= 3 ? g_saber_glb[k - 3] : g_wrench_glb[k];
+    int i;
     ps.size = sizeof ps;
-    if (g_api->play_status(&ps) != OPENRAC_HOOK_OK) return 0;
-    if (ps.loads != g_wm_loads) g_wm_loads = ps.loads, g_wm_model[0] = g_wm_model[1] = g_wm_model[2] = -1;
-    if (g_wm_model[v] < 0) g_wm_model[v] = g_api->model_create(g_mod, g_wrench_glb[v]);
-    if (g_wm_model[v] < 0) return 0;
+    if (!glb[0] || g_api->play_status(&ps) != OPENRAC_HOOK_OK) return -1;
+    if (ps.loads != g_wm_loads)
+        for (g_wm_loads = ps.loads, i = 0; i < 6; i++) g_wm_model[i] = -1;
+    if (g_wm_model[k] == -1 && (g_wm_model[k] = g_api->model_create(g_mod, glb)) < 0) g_wm_model[k] = -2; /* not again */
+    return g_wm_model[k];
+}
+/* Wrench w (a WRENCHES row) in finish `finish`. */
+static int wrench_model_show(int w, int finish) {
+    openrac_moby_model m;
+    float s = 0.2083333f / 0.1458333f * WRENCH_VIEW; /* the wrench's class scale over his, enlarged */
+    float c[3] = {0.9f, -0.7f, -0.2f};                 /* its middle in its model */
+    uint32_t vend = vendor_at(), objects = rd32(vend + 0x2C), o;
+    int count = (int32_t)rd32(vend + 0x34), i, ok = 0, v, k, saber;
+    if (w < 0 || w >= WRENCH_ROWS) return 0;
+    saber = WRENCHES[w].held < 0 && WRENCHES[w].replacer == 1;
+    v = saber ? 3 : WRENCHES[w].held;
+    k = v;
+    if (saber) { /* 3.5.0: the lightsaber, in its finish (made in it: no material), its length as the wrench's */
+        float a[3], b[3], len = 0.0f;
+        k = 3 + (finish >= 0 && finish <= 2 && g_saber_glb[finish][0] ? finish : 0);
+        if (!g_saber_bl_ok) return 0;
+        for (i = 0; i < 3; i++) {
+            a[i] = g_saber_bl[0][i] + g_saber_bl[0][3 + i] * g_saber_bl[0][6];
+            b[i] = g_saber_bl[1][i] + g_saber_bl[1][3 + i] * g_saber_bl[1][6];
+            c[i] = (a[i] + b[i]) * 0.5f, len += (a[i] - b[i]) * (a[i] - b[i]);
+        }
+        len = pod_sqrt(len);
+        if (len > 1.0f) s *= 4.1f / len;
+    }
+    if (v < 0 || v > 3) return 0;
+    if (wm_handle(k) < 0) return 0;
     /* its length (x) up, its hook's side (y) as it is, its flat face (z) toward the camera (his front, x); its
-     * middle (0.9, -0.7, -0.2 of its model) at his chest (0, 0, 3.6 of his), so it grows about that point */
-    m.size = sizeof m, m.flags = 0, m.model = g_wm_model[v];
+     * middle (c, of its model) at his (0, 0, 4.85 of his: 3.8.0, the picker's window holds his middle), so it grows about
+     * that point */
+    m.size = sizeof m, m.flags = 0, m.model = g_wm_model[k];
     for (i = 0; i < 16; i++) m.matrix[i] = 0.0f;
     m.matrix[2] = s, m.matrix[5] = s, m.matrix[8] = -s, m.matrix[15] = 1.0f;
-    m.matrix[12] = -0.2f * s, m.matrix[13] = 0.7f * s, m.matrix[14] = 3.6f - 0.9f * s;
+    m.matrix[12] = c[2] * s, m.matrix[13] = -c[1] * s, m.matrix[14] = 4.85f - c[0] * s;
     g_wm_cls[0] = 0, g_wm_cls[1] = 6000 + (int)(rd32(A_LOOK) & 0xFFu);
     for (i = 0; i < 2; i++) {
         ok |= g_api->moby_model_class(g_mod, g_wm_cls[i], OPENRAC_MODEL_MENU, &m) == OPENRAC_HOOK_OK;
-        g_api->moby_material_class(g_mod, g_wm_cls[i], OPENRAC_MODEL_MENU, finish ? reward_material(finish) : 0,
-                                   finish ? reward_rgb(finish) : 0xFFFFFFu);
+        g_api->moby_material_class(g_mod, g_wm_cls[i], OPENRAC_MODEL_MENU, finish && !saber ? reward_material(finish) : 0,
+                                   finish && !saber ? reward_rgb(finish) : 0xFFFFFFu);
     }
     if (!ok) return 0;
     for (i = 0; in_ram(objects) && i < count && i < 8; i++) { /* his helmet, boots: hidden */
@@ -911,13 +1004,13 @@ static void wrench_icon_draw(void* user, const openrac_overlay* o) {
     static const int W[3] = {WICON_W_8000, WICON_W_10000, WICON_W_12000};
     const uint8_t* p;
     int r, v, y, n, f;
-    float sy = 200.0f / 180.0f, sx = sy * 512.0f * 3.0f / (448.0f * 4.0f), x0, y0; /* a unit across is 7/6 of one down */
+    float sy = 110.0f / 180.0f, sx = sy * 512.0f * 3.0f / (448.0f * 4.0f), x0, y0; /* a unit across is 7/6 of one down */
     (void)user;
     if (g_sess < SESS_WRENCH || g_level < 0 || (int32_t)rd32(A_GAME_MODE) != 5 || (r = session_row()) < 0 || g_wm_on) return;
-    v = g_sess == SESS_WRENCH ? g_srows[r].v : g_sel_wrench;
-    f = g_sess == SESS_FINISH ? g_srows[r].v : g_sess == SESS_WRENCH ? 0 : g_sel_finish;
-    if (v < 0 || v > 2) return;
-    x0 = 405.0f - (float)W[v] * sx * 0.5f, y0 = 232.0f - 100.0f;
+    v = g_sess == SESS_WRENCH ? (g_pk_n ? g_pk_item[g_pk_at] : 0) : g_sel_wrench;
+    f = g_sess == SESS_WRENCH ? g_srows[r].v : g_sel_finish;
+    if (v < 0 || v >= WRENCH_ROWS || (v = WRENCHES[v].held) < 0) return;
+    x0 = 259.0f - (float)W[v] * sx * 0.5f, y0 = 182.0f - 55.0f;
     for (p = DATA[v], y = 0; y < 180; y++)
         for (n = *p++; n > 0; n--, p += 3)
             o->rect(o->context, x0 + (float)p[0] * sx, y0 + (float)y * sy, (float)p[1] * sx + 0.05f, sy + 0.05f,
@@ -931,9 +1024,9 @@ static void session_preview(void) {
     uint32_t v = vendor_at();
     int r = session_row(), draw, gh, helmet, k;
     if (r < 0) return;
-    if (g_sess >= SESS_WRENCH) {
-        int w = g_sess == SESS_WRENCH ? g_srows[r].v : g_sel_wrench;
-        int f = g_sess == SESS_FINISH ? g_srows[r].v : g_sess == SESS_WRENCH ? 0 : g_sel_finish;
+    if (g_sess >= SESS_WRENCH) { /* 3.8.0: the wrench shown in its finish; in the damage step the one picked */
+        int w = g_sess == SESS_WRENCH ? (g_pk_n ? g_pk_item[g_pk_at] : 0) : g_sel_wrench;
+        int f = g_sess == SESS_WRENCH ? g_srows[r].v : g_sel_finish;
         if (!wrench_model_show(w, f)) {
             wrench_model_off();
             if ((int32_t)rd32(v + 0x34) != 0) wr32(v + 0x34, 0); /* no objects: the picture over it */
@@ -968,13 +1061,16 @@ static void apply_look(int helmet) {
     if (p > 0 && p < PROG_COUNT) g_colour[p] = (uint8_t)g_sel_look.c;
     g_protect = g_sel_prot;
     g_helmet = colours_ok() ? helmet : 0xFF;
+    g_pod_picked = 1; /* a pod's camera path after it (pods.h) */
     logf_(OPENRAC_LOG_INFO, "Cosmetics Station: look chosen, helmet ", g_helmet, "");
 }
 
+static void pk_hold(void);
 static int refresh_preview(int at) {
     write_rows(at);
     if (g_preview_original) g_preview_original();
     session_preview();
+    pk_hold(); /* 3.5.1: the picker's: its hiding and placing again at once */
     return 1;
 }
 
@@ -982,21 +1078,9 @@ static int refresh_preview(int at) {
 static void session_pick(int r) {
     int k;
     if (r < 0 || r >= g_srow_n) return;
-    if (g_sess == SESS_LOOK && g_srows[r].sub) { /* that skins' own list, on the one previewed */
-        const look_entry* shown = g_srows[r].e;
-        g_skin_group = g_srows[r].sub - 1;
-        rows_for(SESS_SKINS);
-        for (k = 0; k < g_srow_n && g_srows[k].e != shown; k++) {}
-        refresh_preview(k < g_srow_n ? k : 0);
-        return;
-    }
-    if (g_sess == SESS_LOOK || g_sess == SESS_SKINS || g_sess == SESS_DUO) {
+    pk_note_pick(g_sess, r); /* 3.4.0: what was picked, on the picker's later steps */
+    if (g_sess == SESS_LOOK) { /* the look and version (the picker's), then Protection */
         g_sel_look = g_srows[r];
-        if (g_sess != SESS_DUO && has_versions(g_sel_look.e)) { /* its versions first, then Protection */
-            rows_for(SESS_DUO);
-            refresh_preview(0);
-            return;
-        }
         g_sel_helmet = default_menu(g_sel_look.e, g_sel_look.c);
         rows_for(SESS_PROT);
         if (g_srow_n > 1) {
@@ -1009,12 +1093,11 @@ static void session_pick(int r) {
     if (g_sess == SESS_PROT) {
         g_sel_prot = g_srow_n ? g_srows[r].v : -1;
         rows_for(SESS_HELM);
-        if (g_srow_n > 1) {
-            for (k = 0; k < g_srow_n && g_srows[k].v != g_sel_helmet; k++) {}
-            refresh_preview(k < g_srow_n ? k : 0);
+        if (g_hm_n > 1) { /* 3.8.0: the helmets in the strip, their colours in the grid, on the one picked so far */
+            refresh_preview(g_pk_open_row);
             return;
         }
-        g_sel_helmet = g_srow_n ? g_srows[0].v : g_sel_helmet;
+        g_sel_helmet = g_hm_n ? g_hm[0] : g_sel_helmet;
         r = -1;
     } else if (g_sess == SESS_HELM) {
         g_sel_helmet = g_srows[r].v;
@@ -1024,24 +1107,26 @@ static void session_pick(int r) {
         apply_look(g_sel_helmet);
         g_close_wait = 2; /* the menu closes (its Triangle, pad): back to play */
         return;
-    } else if (g_sess >= SESS_WRENCH) { /* the wrench, its finish, its damage, its buff; the menu closes after */
-        static const int NEXT[4] = {SESS_FINISH, SESS_BUFF, SESS_DMG, SESS_NONE}; /* by g_sess - SESS_WRENCH */
-        int s = g_sess, v = g_srows[r].v;
-        if (s == SESS_WRENCH) g_sel_wrench = v, g_sel_dmg = -1;
-        else if (s == SESS_FINISH) g_sel_finish = v;
-        else if (s == SESS_DMG) g_sel_dmg = v;
-        else g_sel_buff = v;
-        while ((s = NEXT[s - SESS_WRENCH]) != SESS_NONE) {
-            rows_for(s);
+    } else if (g_sess == SESS_WRENCH || g_sess == SESS_DMG) { /* 3.8.0: the wrench and its finish, then its damage */
+        int d, b;
+        if (g_sess == SESS_WRENCH) {
+            g_sel_wrench = g_pk_n ? g_pk_item[g_pk_at] : 0, g_sel_finish = g_srows[r].v;
+            rows_for(SESS_DMG);
             if (g_srow_n > 1) {
-                refresh_preview(s == SESS_DMG ? wrench_damage_shown() : row_of_value(s == SESS_FINISH ? g_sel_finish : g_sel_buff));
+                refresh_preview(row_of_value(wrench_damage_shown() + 3 * buff_worn()));
                 return;
             }
+            r = 0;
         }
-        wrench_choose(g_sel_wrench);
-        if (g_sel_dmg >= 0) wrench_damage_choose(g_sel_dmg);
-        g_wfinish = g_sel_finish, g_wbuff = g_sel_buff;
-        logf_(OPENRAC_LOG_INFO, "ship: Omniwrench chosen, finish ", g_wfinish, g_wbuff ? " (0 Standard, 1 Gold, 2 Platinum), buffed" : " (0 Standard, 1 Gold, 2 Platinum)");
+        d = g_srow_n ? g_srows[r].v % 3 : 0, b = g_srow_n ? g_srows[r].v / 3 : 0;
+        /* an Omniwrench held as it is; a replacer over the Omniwrench whose damage it takes (that one's own) */
+        wrench_choose(WRENCHES[g_sel_wrench].held >= 0 ? WRENCHES[g_sel_wrench].held : d);
+        g_saber[wr_challenge() ? 1 : 0] = WRENCHES[g_sel_wrench].held < 0 && WRENCHES[g_sel_wrench].replacer == 1;
+        wrench_damage_choose(d);
+        g_wfinish = g_sel_finish, g_wbuff = b;
+        logf_(OPENRAC_LOG_INFO, "ship: wrench chosen, row ", g_sel_wrench, "");
+        logf_(OPENRAC_LOG_INFO, "ship: its finish (0 as it comes, 1 Gold, 2 Platinum) ", g_wfinish, "");
+        logf_(OPENRAC_LOG_INFO, "ship: its damage (the Omniwrench + 3 x its buff) ", d + 3 * b, "");
         g_close_wait = 2; /* the menu closes: back to play */
         return;
     }
@@ -1058,7 +1143,7 @@ static void build_list(void) {
         return;
     }
     rows_for(g_sess);
-    write_rows(0);
+    write_rows(pk_grid_step() ? g_pk_open_row : 0);
     logf_(OPENRAC_LOG_INFO, g_sess == SESS_LOOK ? "Cosmetics Station open: looks " : "ship: wrenches ", g_srow_n, "");
 }
 
@@ -1095,14 +1180,39 @@ static uint32_t look_about(const look_entry* e) {
     if (is_game(e)) return p > 0 ? about_text(p) : (uint32_t)g_text_original(D->text_about + game_number(e)); /* its
                                                                      * percentage the tier's (a pack's, Rebalanced's) */
     if (p > 0 && PROG[p].about) return import_about(p);
-    if (e->pack && p <= 0) return long_text("A look made in Slim's Customs, brought in by Import Looks. A look only: it adds no protection.", SLOT_ABOUT);
-    if (is_dl(e)) return long_text("An armor from Ratchet: Deadlocked, brought in by Import Looks. A look only: it adds no protection. Next, its colours.", SLOT_ABOUT);
-    if (is_md(e)) return long_text("A multiplayer skin from Ratchet: Deadlocked, brought in by Import Looks. A look only: it adds no protection. Next, its team colour.", SLOT_ABOUT);
-    if (is_dl_skin(e)) return long_text("A skin from Ratchet: Deadlocked, brought in by Import Looks, with its own head. A look only: it adds no protection.", SLOT_ABOUT);
+    if (e->pack && p <= 0) return long_text("A look made in Slim's Customs, brought in by the installer. A look only: it adds no protection.", SLOT_ABOUT);
+    if (is_dl(e)) return long_text("An armor from Ratchet: Deadlocked, brought in by the installer. A look only: it adds no protection.", SLOT_ABOUT);
+    if (is_md(e)) return long_text("A multiplayer skin from Ratchet: Deadlocked, brought in by the installer. A look only: it adds no protection.", SLOT_ABOUT);
+    if (is_dl_skin(e)) return long_text("A skin from Ratchet: Deadlocked, brought in by the installer, with its own head. A look only: it adds no protection.", SLOT_ABOUT);
     for (k = 0; k < 7; k++)
         if (same(e->name, SKIN_ABOUT[k][0])) return long_text(SKIN_ABOUT[k][1], SLOT_ABOUT);
-    return long_text("A look from Ratchet & Clank 3, brought in by Import Looks.", SLOT_ABOUT);
+    return long_text("A look from Ratchet & Clank 3, brought in by the installer.", SLOT_ABOUT);
 }
+/* The description of row `r` of the step shown (the vendor's text box; 3.4.0: the picker's left panel). */
+static uint32_t session_about(int r) {
+    static char buf[200];
+    int n;
+    if (g_sess == SESS_LOOK) return look_about(g_srows[0].e); /* the look's (its versions share it) */
+    if (g_sess == SESS_WRENCH) return long_text(WRENCHES[g_pk_n ? g_pk_item[g_pk_at] : 0].about, SLOT_ABOUT);
+    if (g_sess == SESS_DMG) { /* 3.8.0 */
+        static const char* const HOW[3] = {"Hits as hard as the ", "Hits twice as hard as the ", "Hits four times as hard as the "};
+        n = str_cat(buf, 0, sizeof buf, HOW[g_srows[r].v / 3 % 3]);
+        n = str_cat(buf, n, sizeof buf, WRENCHES[g_srows[r].v % 3].name);
+        str_cat(buf, n, sizeof buf, ".");
+    } else if (g_sess == SESS_PROT) {
+        n = str_cat(buf, 0, sizeof buf, "Protection: ");
+        n = str_cat(buf, n, sizeof buf, g_row_name[r]);
+        str_cat(buf, n, sizeof buf, " damage reduction.");
+    } else if (g_sess == SESS_FEET) {
+        str_cat(buf, 0, sizeof buf, g_srows[r].v ? "Foot Items are invisible. They still work." : "Foot Items show when equipped.");
+    } else {
+        n = str_cat(buf, 0, sizeof buf, "A helmet to wear with the ");
+        n = str_cat(buf, n, sizeof buf, look_title(g_sel_look.e));
+        str_cat(buf, n, sizeof buf, ".");
+    }
+    return long_text(buf, SLOT_ABOUT);
+}
+
 static uint32_t stations_text(int32_t id) {
     static char buf[200];
     int r, a, n;
@@ -1127,77 +1237,20 @@ static uint32_t stations_text(int32_t id) {
         return long_text(buf, SLOT_NAME);
     }
     if (!g_sess || !armor_vendor() || (r = session_row()) < 0) return 0;
-    if (id == D->exit_prompt) return slot_text(SLOT_NAME, g_sess == SESS_SKINS ? "\x10 Select   \x12 Back" : "\x10 Select   \x12 Exit", 0);
+    if (pk_step() && g_pk_slot_on && g_pk_live_was) { /* the picker draws its own: the vendor's emptied */
+        a = g_srows[r].armor;
+        if (id == D->exit_prompt || id == D->name_first + a - 1 || id == D->name_none || id == D->text_none)
+            return slot_text(SLOT_NAME, "", 0);
+        if (id == D->text_about + a) {
+            uint32_t sp = (uint32_t)g_api->guest_text(g_mod, "                                                ");
+            return sp ? sp : slot_text(SLOT_NAME, "                                                ", 0);
+        }
+    }
+    if (id == D->exit_prompt) return slot_text(SLOT_NAME, "\x10 Select   \x12 Exit", 0);
     if (id == D->buy_prompt) return slot_text(SLOT_NAME, "\x10 Select", 0);
     a = g_srows[r].armor; /* 1-4: its name and description ids */
     if (id == D->name_first + a - 1 || id == D->name_none || id == D->text_none) return slot_text(SLOT_NAME, g_row_name[r], 0);
-    if (id == D->text_about + a) {
-        if (g_sess == SESS_LOOK && g_srows[r].sub) {
-            static const char* const ABOUT[4] = {
-                "UYA Skins: characters and outfits from Ratchet & Clank: Up Your Arsenal and its multiplayer, brought in by Import Looks. Looks only: they add no protection.",
-                "Deadlocked Skins: Ratchet: Deadlocked's skins, brought in by Import Looks. Looks only: they add no protection.",
-                "Custom Looks: looks made in Slim's Customs, brought in by Import Looks. Looks only: they add no protection.",
-                LOOKS_OFF};
-            return long_text(ABOUT[(g_srows[r].sub - 1) & 3], SLOT_ABOUT);
-        }
-        if (g_sess == SESS_LOOK || g_sess == SESS_SKINS) return look_about(g_srows[r].e);
-        if (g_sess == SESS_DUO && is_md(g_srows[r].e)) {
-            n = str_cat(buf, 0, sizeof buf, "The ");
-            n = str_cat(buf, n, sizeof buf, g_sel_look.e->name);
-            n = str_cat(buf, n, sizeof buf, g_srows[r].e->id[6] ? " in the blue team's colours." : " in the red team's colours.");
-            str_cat(buf, n, sizeof buf, " Next, protection.");
-            return long_text(buf, SLOT_ABOUT);
-        }
-        if (g_sess == SESS_DUO && !is_dl(g_srows[r].e)) {
-            n = str_cat(buf, 0, sizeof buf, g_srows[r].c ? "The " : "The standard ");
-            n = str_cat(buf, n, sizeof buf, g_row_name[r]);
-            str_cat(buf, n, sizeof buf, ". Next, protection.");
-            return long_text(buf, SLOT_ABOUT);
-        }
-        if (g_sess == SESS_DUO) {
-            n = str_cat(buf, 0, sizeof buf, "The ");
-            n = str_cat(buf, n, sizeof buf, g_sel_look.e->name);
-            n = str_cat(buf, n, sizeof buf, g_srows[r].e->id[3] ? " in Deadlocked's co-op colours, as Player 2 wears it."
-                                                                : " as Ratchet wears it in Deadlocked's story.");
-            str_cat(buf, n, sizeof buf, " Next, protection.");
-            return long_text(buf, SLOT_ABOUT);
-        }
-        if (g_sess == SESS_WRENCH) return long_text(WRENCH_ABOUT[g_srows[r].v], SLOT_ABOUT);
-        if (g_sess == SESS_FINISH) {
-            static const char* const ABOUT[3] = {
-                " as it comes. Next, its damage.",
-                " in gold: Slim's Endgame's reward for finishing a first playthrough in Hardcore Mode. Next, its damage.",
-                " in platinum: Slim's Endgame's reward for finishing a first playthrough in Hardcore Mode without dying. Next, its damage."};
-            n = str_cat(buf, 0, sizeof buf, "The ");
-            n = str_cat(buf, n, sizeof buf, WRENCH_LABELS[g_sel_wrench]);
-            str_cat(buf, n, sizeof buf, ABOUT[g_srows[r].v]);
-            return long_text(buf, SLOT_ABOUT);
-        }
-        if (g_sess == SESS_BUFF) {
-            static const char* const ABOUT[3] = {"No buff: the wrench's damage as chosen.",
-                                                 "Gold buff: twice the wrench's damage.",
-                                                 "Platinum buff: four times the wrench's damage."};
-            return long_text(ABOUT[g_srows[r].v], SLOT_ABOUT);
-        }
-        if (g_sess == SESS_DMG) {
-            n = str_cat(buf, 0, sizeof buf, "Swing the ");
-            n = str_cat(buf, n, sizeof buf, WRENCH_LABELS[g_sel_wrench]);
-            n = str_cat(buf, n, sizeof buf, " with the ");
-            n = str_cat(buf, n, sizeof buf, WRENCH_LABELS[g_srows[r].v]);
-            str_cat(buf, n, sizeof buf, "'s damage.");
-        } else if (g_sess == SESS_PROT) {
-            n = str_cat(buf, 0, sizeof buf, "Protection: ");
-            n = str_cat(buf, n, sizeof buf, g_row_name[r]);
-            str_cat(buf, n, sizeof buf, " damage reduction. Next, a helmet.");
-        } else if (g_sess == SESS_FEET) {
-            str_cat(buf, 0, sizeof buf, g_srows[r].v ? "Foot Items are invisible. They still work." : "Foot Items show when equipped.");
-        } else {
-            n = str_cat(buf, 0, sizeof buf, "A helmet to wear with the ");
-            n = str_cat(buf, n, sizeof buf, look_title(g_sel_look.e));
-            str_cat(buf, n, sizeof buf, ". Next, Foot Items.");
-        }
-        return long_text(buf, SLOT_ABOUT);
-    }
+    if (id == D->text_about + a) return session_about(r);
     return 0;
 }
 
@@ -1216,11 +1269,7 @@ static void pad(void* user, int port, uint8_t* report, int size) {
     if (port != 0 || size < 2) return;
     g_x_down = g_sess && g_sess_written && (int32_t)rd32(A_GAME_MODE) == 5 && !(report[1] & PAD_CROSS);
     if (g_x_down) report[1] |= PAD_CROSS; /* the mod's pick: the game's purchase never starts */
-    /* 2.7.0: Triangle in the skins' list goes back to the looks; the vendor sees none of it until it is let go */
-    if (report[1] & PAD_TRIANGLE) g_back_held = 0;
-    g_back_down = g_sess == SESS_SKINS && g_sess_written && (int32_t)rd32(A_GAME_MODE) == 5 && !(report[1] & PAD_TRIANGLE);
-    if (g_back_down) g_back_held = 1;
-    if (g_back_held && g_sess && (int32_t)rd32(A_GAME_MODE) == 5) report[1] |= PAD_TRIANGLE;
+    pk_pad(report, size); /* 3.3.0: the picker's keys (its D-pad, left stick, L1, R1; Triangle in its grid) */
     if (g_close_wait > 0 && g_sess && (int32_t)rd32(A_GAME_MODE) == 5) { /* the last pick made: close the menu */
         report[1] &= (uint8_t)~PAD_TRIANGLE;
         g_close_wait--;
@@ -1231,6 +1280,7 @@ static void pad(void* user, int port, uint8_t* report, int size) {
     g_sq_down = !(report[1] & PAD_SQUARE);
     if (play && g_frame - g_ship_frame <= 3 && ship_swap_allowed() && g_sq_down) report[1] |= PAD_SQUARE; /* no swing */
     customs_pad(report, play);
+    pods_pad(report, size); /* 3.2.0: a pod holding him: none of it reaches the game */
 }
 
 /* The vendor's purchase sound, as its Cross plays it: PlayMobySound(0, 17, the vendor's moby). */
@@ -1249,20 +1299,15 @@ static int stations_vendor_frame(void) {
     g_sess_wait = 0;
     if (armor_vendor()) {
         if (!g_sess_written) build_list(); /* the game listed before the mod's hook was in */
-        if (g_x_down && !g_x_was && session_row() >= 0 && !g_close_wait &&
-            !(g_sess == SESS_LOOK && g_srows[session_row()].sub == 4)) { /* More Looks picks nothing */
+        if (g_x_down && !g_x_was && session_row() >= 0 && !g_close_wait && (int32_t)rd32(vendor_at()) != 2) {
             vendor_buy_sound();
             logf_(OPENRAC_LOG_INFO, "picked row ", session_row(), "");
             session_pick(session_row());
         }
-        if (g_back_down && !g_back_was && g_sess == SESS_SKINS) { /* back to the looks, on that skins' row */
-            rows_for(SESS_LOOK);
-            refresh_preview(skins_row(g_skin_group));
-        }
+        pk_frame(); /* 3.3.0: the looks' screen (nothing while another step has it) */
         session_preview();
     }
     g_x_was = g_x_down;
-    g_back_was = g_back_down;
     return 1;
 }
 
@@ -1280,6 +1325,7 @@ static void stations_play_frame(int mode) {
     if (g_level != g_st_level) {
         g_st_level = g_level;
         g_st_n = 0, g_near = -1, g_st_wait = STATION_WAIT;
+        pods_reset();
     }
     if (!stations_live((uint32_t)mode)) {
         g_near = -1;
@@ -1290,18 +1336,21 @@ static void stations_play_frame(int mode) {
         ps.size = sizeof ps;
         if (g_api->play_status(&ps) == OPENRAC_HOOK_OK) {
             if (ps.phase == OPENRAC_PLAY_LOADING || ps.phase == OPENRAC_PLAY_FRONT_END) return;
-            if (ps.loads != g_st_loads) g_st_loads = ps.loads, g_st_n = 0, g_near = -1, g_st_wait = STATION_WAIT;
+            if (ps.loads != g_st_loads) g_st_loads = ps.loads, g_st_n = 0, g_near = -1, g_st_wait = STATION_WAIT, pods_reset();
         }
     }
-    if (g_st_wait > 0 && stations_spawn(--g_st_wait == 0)) g_st_wait = 0;
-    stations_keep();
+    if (g_pods_on) { /* 3.2.0: the Up Your Arsenal Armor Vendor's pods in their place */
+        int press = g_tri_down && !g_tri_was;
+        g_tri_was = g_tri_down;
+        pods_frame(mode, press);
+    } else {
+        if (g_st_wait > 0 && stations_spawn(--g_st_wait == 0)) g_st_wait = 0;
+        stations_keep();
+    }
     if (mode == 0 && press_sq && g_frame - g_ship_frame <= 3 && ship_swap_allowed()) {
         request_fn request = (request_fn)level_fn(L_REQUEST);
-        g_sel_wrench = wrench_shown();
         rewards_read(); /* what this save has of Slim's Endgame's rewards now */
-        g_sel_finish = (g_wfinish == 1 && g_wgold) || (g_wfinish == 2 && g_wplat) ? g_wfinish : 0;
-        g_sel_buff = (g_wbuff == 1 && g_wgold) || (g_wbuff == 2 && g_wplat) ? g_wbuff : 0;
-        g_sel_dmg = -1;
+        g_sel_wrench = wrench_row_worn(), g_sel_finish = finish_worn();
         g_sess = SESS_WRENCH;
         g_sess_written = 0;
         g_sess_wait = 120;

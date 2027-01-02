@@ -1,45 +1,55 @@
-Model Swap Framework: Import Looks
-==================================
+Model Swap Framework Installer (Import Looks until 3.6.0)
+========================================================
 
 Brings Ratchet's looks from your own Ratchet & Clank 3 / Up Your Arsenal disc (and Ratchet: Deadlocked /
 Ratchet: Gladiator disc, if you have one) into Model Swap Framework,
-with the helmets of its Helmet option and the armors' colours. Windows, Linux and Steam Deck. Nothing from another game ships
-with the mod: the tool reads your discs on your computer, and nothing is sent anywhere.
+with the helmets of its Helmet option and the armors' colours. Windows, Linux, Steam Deck and macOS. Nothing from
+another game ships with the mod: it reads your discs on your computer, and nothing is sent anywhere.
 
-1. Start Going Commando with the mod on: while there are no imports yet, this tool opens on its own
-   (Steam Deck: start it from Desktop Mode this first time, so its window can open). Or run it from this
-   folder any time, with the game closed (the launcher's Mods tab opens the mod's folder): "Import
-   Looks.bat" on Windows; on Linux and Steam Deck, with the launcher open, right-click in this folder,
-   choose Open Terminal Here, type  bash "Import Looks.sh"  and press Enter. It uses OpenRAC's own Python; if it
-   can't find OpenRAC it asks for OpenRAC's folder once.
-2. The first time, it asks for one folder, your Model Swap Framework folder: put your Ratchet & Clank 3 /
-   Up Your Arsenal disc image (.iso, NTSC or PAL), your Ratchet: Deadlocked / Ratchet: Gladiator disc
-   image (optional) and your Slim's Customs packs (.zip or .rar) in it; any folder inside it counts too. A window
-   opens: choose the folder, then click OK. (No window? Drag the folder onto the tool's window and press
-   Enter.) It remembers it, and finds the discs and packs in it on every run (to choose another, delete
-   msf-folder.txt in this folder). Cancel goes on with Going Commando's own armors; it asks again next run.
-3. It goes game by game. Up Your Arsenal: Y or N for its content, then tick its looks (type numbers to
-   untick or tick, A all, N none, Enter to go on), Armor Progression, then its ship paints. Deadlocked /
+1. Start Going Commando with the mod on: while there are no imports yet, the installer opens on its own
+   (Steam Deck: start it from Desktop Mode this first time, so its page can open). To run it again: turn on
+   Run Model Swap Framework Installer (the first setting in the launcher's Mods tab), or open
+   "Model Swap Framework Installer" at the top of the mod's folder (the mod puts it there at every start: an .exe on
+   Windows, a .desktop or .sh on Linux and Steam Deck, an .app on macOS). It uses OpenRAC's own Python; if it can't
+   find OpenRAC it asks for OpenRAC's folder once.
+   Its pages open in your web browser: one question a page, Next and Back (the arrow keys, Enter and
+   Backspace, a swipe, or a controller's A and B). The Ship Shack's music plays, made from your own Going Commando
+   disc (the button at the top right turns it off). Nothing is imported until the last page. Closing the page
+   before then changes nothing. Run it with --console for the old window.
+2. It finds your other games itself (3.6.0): the copies of the discs OpenRAC keeps once you've set Up Your Arsenal
+   or Deadlocked up in it come first, then disc images in the usual places (Downloads, Documents, Desktop, Games,
+   ROMs, EmuDeck's roms, a drive's Games folder) and Tools of Destruction in RPCS3's own folder. The "Games to
+   Import" page shows each as a path box, checked as you type (green: found; red: not that game), with
+   Browse (3.9.1: a folder list in the page itself), and a box for your Slim's Customs packs folder. Leave a box empty to skip
+   that game. It remembers what you choose.
+3. It goes game by game. Up Your Arsenal: Y or N for its content, then tick its looks (All and None
+   buttons; in --console, type numbers to untick or tick, A all, N none, Enter to go on), Armor Progression, the Cosmetics Stations (Modern or Classic:
+   Modern is Up Your Arsenal's armor vendor pod in place of every Cosmetics Station; it needs your Up Your Arsenal
+   disc image and OpenRAC's Up Your Arsenal, played once), then its ship paints. Deadlocked /
    Gladiator: Y or N, then tick its looks. Tools of Destruction: tick the paints the Aphelion is made in.
    Ratchet & Clank 2 Preview (8 Aug 2003): Y or N for its Ammo Crate and Ammo Drop. Then
-   Wrench Cheat and Class numbers (Y or N; each is explained), then tick the .zip and .rar packs it found in
+   Wrench Cheat, Class numbers and Carbonox scaling (Y or N; each is explained), then tick the .zip and .rar packs it found in
    your folder (their armors are listed with their protection, price and vendor). A game it doesn't find is
    skipped, and noted at the end.
 4. Restart the game (or start it): visit a Cosmetics Station beside a weapon vendor.
+5. Android: OpenRAC for Android can't run this tool. On its last page, press "Make a copy for Android": it makes
+   "Model Swap Framework <version> for Android.zip" (the mod's Android release, from your folder or Downloads, or
+   downloaded from the mod's GitHub release, with your imports in it). Copy it to the phone, then in the launcher:
+   Mods, Add a mod, File..., and choose it. Use the same Going Commando disc version on both.
 
 Looks: Alpha Combat Suit, Magnaplate, Adamantine, Aegis Mark V, Infernox (armors), Old School Ratchet,
 Buginoid, Brainius, Constructobot, Robo Rooster, Trooper, Robo (skins). From Deadlocked: Marauder, Avenger,
 Crusader, Vindicator, Liberator, each with its Duo (co-op) colours and its full-head helmet, looks only. From
 Up Your Arsenal's multiplayer (read from OpenRAC's own Up Your Arsenal, so it must be set up in OpenRAC and played
 once, not from the disc): Thug, Blarg, Tyhrranoid, Ninja, Gladiola, Bruiser, Hotbot, Bones, Skrunch, Gray,
-Dr. Nefarious, Beach Bunny, Constructobot (Multiplayer) and Dan Johnson, each with its own head, looks only, there
+Dr. Nefarious, Beach Bunny, Constructobot (MP) and Dan Johnson, each with its own head, looks only, there
 from the start. From Deadlocked's multiplayer (its disc's online file): Ace Hardlight, Alpha Clank, Battle Bot,
 DreadBot, Eugene, Eviscerator, Jak, Kid Nova, King Claude, Landshark, Mr. Sunshine, Reaper, Shellshock, Squidzor,
 Starshield, The Muscle, Thriller, Venus, Vernon and W3RM, each in the red and the blue team's colours, with its
 own head, looks only, there from the start. A Slim's Customs pack's looks are made from the look each was painted on
-(left out if that look isn't imported): a new look goes in the Cosmetics Stations' Custom Looks, one in place of another
+(left out if that look isn't imported): a new look goes in the Cosmetics Stations' Custom tab, one in place of another
 takes its place, and one sold as armor joins Armor Progression by its protection. The armors' colours (and the game's own four armors' colours) are made
-from the discs' textures at their own size and quality. With everything ticked the imports take about 275 MB. Running the tool again replaces
+from the discs' textures at their own size and quality. Each version's two main colours are worked out for the Cosmetics Stations' swatches. The stations' and the wrench menu's icons are made too (3.8.0): Up Your Arsenal's and Deadlocked's own armor icons from their discs, an outline of each other look's head and of the Carbonox, Infernox and Deadlocked helmets seen from the front, the Omniwrenches' heads and the lightsaber's handle. With everything ticked the imports take about 275 MB. Running the tool again replaces
 the imports with what you tick.
 
 Ratchet & Clank 2's preview disc (8 August 2003, an .iso in your folder): its rust-orange Ammo Crate and red Ammo
@@ -69,6 +79,10 @@ Up Your Arsenal's ship paints: its 16 Star Explorer paints Going Commando doesn'
 Your Arsenal (its other paints are Going Commando's own: left out). Hooked On Onyx is Going Commando's own unused
 paint: its picture comes from Going Commando's own, with Up Your Arsenal's skill points (8). Sold in Browse Customs, and on the Aphelion too.
 About 3.5 MB each.
+
+Up Your Arsenal's lightsaber (3.5.0): its double-edged lightsaber, read from OpenRAC's own Up Your Arsenal (its hilt;
+the glowing blades are made from Up Your Arsenal's own numbers and colours), in Standard, Gold and Platinum, for the
+ship's wrench menu once you have the Omniwrench 12000. Left out if OpenRAC's Up Your Arsenal isn't set up.
 
 Showroom Star Explorer is part of Model Swap Framework now: while it is turned on in the launcher, Import Looks
 won't run (turn it off in the Mods tab).

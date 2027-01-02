@@ -1,0 +1,36 @@
+#!/bin/bash
+# Model Swap Framework Installer (macOS), by Slim Cognito (MIT): the .app at the top of the mod's folder. Runs the
+# installer (assets/Import Looks/import_looks.py) with OpenRAC's own Python; its pages open in the web browser.
+here="$(cd "$(dirname "$0")/../../.." && pwd)"
+tool="$here/assets/Import Looks"
+cd "$HOME" || exit 1
+ok() { [ -n "$1" ] && [ -x "$1/python/bin/python3" ] && { [ -f "$1/extractor/level.py" ] || [ -f "$1/editor/level.py" ]; }; }
+say() { /usr/bin/osascript -e "display dialog \"$1\" with title \"Model Swap Framework Installer\" buttons {\"OK\"} default button 1" >/dev/null 2>&1; }
+or=""
+# 1. The mod writes the OpenRAC folder running the game here at every start.
+[ -f "$tool/openrac-path.txt" ] && or="$(head -n 1 "$tool/openrac-path.txt" | tr -d '\r')"
+ok "$or" || or=""
+# 2. The folders above the mod's, then the launcher's usual places (inside its .app).
+if [ -z "$or" ]; then
+  d="$here"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    d="$(dirname "$d")"
+    for c in "$d" "$d/openrac"; do ok "$c" && { or="$c"; break 2; }; done
+  done
+fi
+if [ -z "$or" ]; then
+  for d in /Applications/*.app/Contents/Resources/openrac /Applications/*.app/Contents/Resources/*/openrac \
+           "$HOME"/Applications/*.app/Contents/Resources/openrac "$HOME"/Applications/*.app/Contents/Resources/*/openrac; do
+    if ok "$d"; then or="$d"; break; fi
+  done
+fi
+# 3. Else asked (a folder window), and written down for next time.
+while [ -z "$or" ]; do
+  say "OpenRAC's own folder wasn't found. The easy way: start Going Commando once from the OpenRAC Launcher with Model Swap Framework turned on, then run the installer again. Or choose it now: the openrac folder, with python and extractor folders in it."
+  or="$(/usr/bin/osascript -e 'POSIX path of (choose folder with prompt "The openrac folder")' 2>/dev/null)" || exit 1
+  or="${or%/}"
+  [ -d "$or/openrac" ] && or="$or/openrac"
+  ok "$or" || { say "That isn't OpenRAC's folder: it has no python/bin/python3 and extractor in it."; or=""; }
+done
+printf '%s\n' "$or" > "$tool/openrac-path.txt"
+exec "$or/python/bin/python3" -B "$tool/import_looks.py" --openrac "$or" "$@"

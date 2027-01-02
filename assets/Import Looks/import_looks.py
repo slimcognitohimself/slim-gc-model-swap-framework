@@ -1,7 +1,9 @@
-"""Model Swap Framework: Import Looks, by Slim Cognito (MIT).
+"""Model Swap Framework Installer (Import Looks until 3.6.0), by Slim Cognito (MIT).
 
-Run "Import Looks.bat" (Windows) or "Import Looks.sh" (Linux, Steam Deck), in the installed mod's folder or anywhere. It asks for your own Ratchet & Clank 3 /
-Up Your Arsenal disc image (.iso, NTSC or PAL) once, reads Ratchet's looks from it with OpenRAC's own editor,
+Run "Model Swap Framework Installer" at the top of the installed mod's folder (Windows its .exe, Linux and Steam Deck its
+.sh or .desktop, macOS its .app; the mod places them), or turn on Run Model Swap Framework Installer in the launcher.
+3.4.0: its questions open as pages in your web browser (msf_ui.py; --console for the old way). 3.6.0: it finds your other
+games itself (OpenRAC's own copies of their discs first, msf_sources.py), reads Ratchet's looks with OpenRAC's own editor,
 lets you tick the ones you want, and writes them into the installed Model Swap Framework (its imports folder)
 with every helmet of its Helmet option and the armors' colours. Nothing is sent anywhere.
 
@@ -9,6 +11,7 @@ with every helmet of its Helmet option and the armors' colours. Nothing is sent 
 """
 import argparse
 import glob
+import hashlib
 import json
 import os
 import shutil
@@ -16,6 +19,7 @@ import subprocess
 import sys
 import struct
 import tempfile
+import threading
 import zipfile
 from pathlib import Path
 
@@ -24,7 +28,12 @@ sys.path.insert(0, str(HERE))
 import msf_parts as mp  # noqa: E402
 import msf_colours as mc  # noqa: E402
 import msf_ships as ms  # noqa: E402
+import msf_pod as mpod  # noqa: E402
+import msf_saber as msab  # noqa: E402
+import msf_icons as micons  # noqa: E402
 FIXES = mc.read_fixes(HERE / "texture_fixes.bin")  # textures cleaned up by hand (msf_colours)
+UI = None  # 3.4.0: the browser's pages (msf_ui.Ui) while they are up, else the console
+NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}  # a tool run with no console window of its own
 
 MOD_ID = "rac2-model-swap-framework"
 POOL = list(range(6009, 6020)) + list(range(6034, 6256))  # 6020-6032: wrench forms, ship hulls
@@ -54,7 +63,7 @@ NINJA = (16, "Ninja Ratchet")  # 2.12.0: a skin only its armor file has (look dn
 # Clown). Each a look with its own head, cosmetic, there from the start; their ticks are 200 + place here.
 MP_SKINS = [(6348, "Thug"), (6349, "Blarg"), (6351, "Tyhrranoid"), (6876, "Ninja"), (7419, "Gladiola"),
             (7420, "Bruiser"), (7687, "Hotbot"), (7757, "Bones"), (7781, "Skrunch"), (7784, "Gray"),
-            (7785, "Dr. Nefarious"), (7800, "Beach Bunny"), (7802, "Constructobot (Multiplayer)"),
+            (7785, "Dr. Nefarious"), (7800, "Beach Bunny"), (7802, "Constructobot (MP)"),
             (7811, "Dan Johnson")]
 MP_TICK = 200
 # Their skeleton is his with fewer joints in his face, each at the same place as one of his: its joint n is his
@@ -252,7 +261,7 @@ def pick_folder():
                     ["zenity", "--file-selection", "--directory", "--title=" + title]):
             if shutil.which(cmd[0]):
                 try:
-                    return subprocess.run(cmd, capture_output=True, text=True, timeout=900).stdout.strip()
+                    return subprocess.run(cmd, capture_output=True, text=True, timeout=900, **NO_WINDOW).stdout.strip()
                 except Exception:
                     return ""
         return ""
@@ -263,7 +272,7 @@ def pick_folder():
           "if($d.ShowDialog($o) -eq 'OK'){[Console]::Out.Write($d.SelectedPath)}")
     try:
         return subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True,
-                              text=True, timeout=900).stdout.strip()
+                              text=True, timeout=900, **NO_WINDOW).stdout.strip()
     except Exception:
         return ""
 
@@ -279,6 +288,21 @@ def remembered_folder():
 def ask_folder():
     """The player's one folder: their disc images and Slim's Customs packs, picked in a window, or typed (dragged)
     into this one."""
+    if UI:
+        heading("Your folder")
+        while True:
+            path = UI.folder("Your Model Swap Framework folder: where your Up Your Arsenal and Deadlocked disc images "
+                             "(.iso) and Slim's Customs packs (.zip, .rar) are. Any folder inside it counts too.")
+            path = path[7:] if path.startswith("file://") else path
+            if not path:
+                return None
+            if Path(path).is_dir():
+                try:
+                    FOLDER.write_text(path, encoding="utf-8")
+                except OSError:
+                    pass
+                return Path(path)
+            print("That isn't a folder. Try again.\n")
     print("Your Model Swap Framework folder: where your Up Your Arsenal and Deadlocked disc images (.iso) and")
     print("Slim's Customs packs (.zip) are. Any folder inside it counts too. A window opens: choose the folder,")
     print("then click OK.")
@@ -312,7 +336,8 @@ def rar_files(path):
             if tool[0].startswith("7z"):
                 args = [exe, "x", "-y", f"-o{tmp}", str(path)]
             try:
-                if subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120).returncode:
+                if subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120,
+                                  **NO_WINDOW).returncode:
                     continue
             except (OSError, subprocess.SubprocessError):
                 continue
@@ -323,11 +348,17 @@ def rar_files(path):
     return None
 
 
+_packs_read = {}  # 3.6.1: read_packs' answer for a folder, once a run (Back asks the questions again)
+
+
 def read_packs(folder, log):
     """Slim's Customs packs (.zip or .rar with a customs.json) in `folder` and every folder inside it."""
+    if folder and str(folder) in _packs_read:
+        return _packs_read[str(folder)]
     packs = []
     if not folder:
         return packs
+    import msf_sources
     for root, _, files in os.walk(folder):
         for name in sorted(files):
             low = name.lower()
@@ -340,10 +371,13 @@ def read_packs(folder, log):
                         if "customs.json" not in z.namelist():
                             continue
                         files_in = {n: z.read(n) for n in z.namelist() if not n.endswith("/")}
-                else:
-                    files_in = rar_files(path)
+                else:  # 3.6.1: looked inside first; unpacked only when it is a pack
+                    names = msf_sources.rar_names(path)
+                    if names is not None and "customs.json" not in names:
+                        continue
+                    files_in = rar_files(path) if names is not None else None
                     if files_in is None:
-                        log(f"{name}: a .rar this computer can't open (unpack it, or zip it, and run Import Looks again)")
+                        log(f"{name}: a .rar this computer can't open (unpack it, or zip it, and run the installer again)")
                         continue
                     if "customs.json" not in files_in:
                         continue
@@ -358,7 +392,8 @@ def read_packs(folder, log):
                 packs.append({"file": path.relative_to(folder).as_posix(), "name": data.get("name", name),
                               "ship_paints": paints, "aphelion_paints": aph, "looks": looks})
             except (OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
-                log(f"{name}: not a pack Import Looks can read ({e})")
+                log(f"{name}: not a pack the installer can read ({e})")
+    _packs_read[str(folder)] = packs
     return packs
 
 
@@ -819,6 +854,19 @@ def dl_cutscene_models(src, disc, log):
     return found
 
 
+def find_uya_looks(port):
+    """A level of OpenRAC's extracted Up Your Arsenal with Ratchet's looks (classes 6001-6013), for the previews
+    (3.6.0), or None."""
+    places = [str(port.parents[4] / "rac3" / "data" / "port" / "*")] if port and len(port.parents) > 4 else []
+    places.append(str(Path(os.path.expanduser("~")) / "OpenRAC" / "*" / "rac3" / "data" / "port" / "*"))
+    for place in places:
+        for root in sorted(glob.glob(place)):
+            for level in sorted(glob.glob(str(Path(root) / "level_*"))):
+                if all(Path(level, "mobys", f"moby_{c}.glb").is_file() for c in (0, 6001, 6005, 6008, 6013)):
+                    return Path(level)
+    return None
+
+
 def find_uya_port(port):
     """A level of OpenRAC's extracted Up Your Arsenal with the multiplayer skins: in the same OpenRAC folder as
     Going Commando's (port: .../rac2/data/port/<region>/level_NN), else in the usual OpenRAC folder."""
@@ -1148,33 +1196,96 @@ def colour_textures(b, target):
     textures = [(name, path) for name, path in b.get("textures", []) if Path(path).is_file()]
     if not recipes or not textures:
         return []
-    family = mc.FACE_OF.get(b["id"])
+    family, layout = mc.FACE_OF.get(b["id"]), mc.PARTS_OF.get(b["id"])
     out = []
     for n, (cname, rules) in enumerate(recipes, 1):
         remap = {}
         for k, (name, path) in enumerate(textures):
             if k not in rules:
                 continue
-            img = mc.Paletted.read(path)
-            protect = mc.face_mask(img.w, img.h, family) if family and k == 0 else None
+            disc = mc.Paletted.read(path)
+            protect = mc.face_mask(disc.w, disc.h, family) if family and k == 0 else None
+            parts = mc.face_mask(disc.w, disc.h, None, mc.PARTS[layout]) if layout and k == 0 else None
             new = f"msf_{b['id']}_c{n}_{k}.png"
-            new_img = mc.variant(img, rules[k], protect)
+            img = mc.variant(disc, rules[k], protect)
             if rules.get("strips") and k == 0:
-                new_img = mc.dark_strips(new_img, img)
-            img = new_img
+                img = mc.dark_strips(img, disc)
             data = img.png()
+            fix = None
             if new in FIXES:  # cleaned up by hand, on the texture of the discs it was made on
-                fix = mc.fixed(data, img, FIXES[new])
+                fix = mc.fixed(data, img, FIXES[new], (disc, parts) if parts else None)
                 if fix:
                     data = fix
                 else:
                     print(f"  {new}: your disc's texture differs, its hand-made fix left out")
+            if parts and not fix:  # 3.9.1: his nose, mouth, teeth and eyes as the disc has them
+                data = mc.with_parts(img, disc, parts).png()
             (target / "textures" / new).write_bytes(data)
             remap[name] = new
         if rules.get("nochrome"):  # its chrome layer (a copy of body triangles drawn shiny) left out
             remap["*nochrome"] = True
         out.append((n, cname, remap))
     return out
+
+
+def picture_file(uri, dirs):
+    """A part's picture on disk: the imports' (a recolour, an import's) else the levels' (the game's)."""
+    name = uri.rsplit("/", 1)[-1]
+    return next((d / name for d in dirs if (d / name).is_file()), None)
+
+
+def swatch(parts, dirs, cache):
+    """3.3.0: a version's two main colours (RRGGBB, the larger first), for the Cosmetics Stations' version grid, from
+    the parts that make it that version (its recoloured ones, or a Duo's or a blue's own; his head, its fur and helmet,
+    left out by the caller): their pictures sampled at each triangle's middle, as much as the triangle is large, then
+    split in two (2-means); the near-black left out. None when it has nothing to read."""
+    import colorsys
+    import pngio
+    samples = []
+    for p in parts:
+        if p["metal"] or not p["uri"] or "TEXCOORD_0" not in p["attrs"]:
+            continue
+        f = picture_file(p["uri"], dirs)
+        if f is None:
+            continue
+        if f not in cache:
+            try:
+                cache[f] = pngio.read(f.read_bytes())
+            except Exception:  # a picture it can't read: left out
+                cache[f] = None
+        if not cache[f]:
+            continue
+        w, h, px = cache[f]
+        pos, uv = p["attrs"]["POSITION"][0], p["attrs"]["TEXCOORD_0"][0]
+        step = max(1, len(p["tris"]) // 1500)
+        for t in p["tris"][::step]:
+            a, b, c = (pos[i] for i in t)
+            e1 = [b[k] - a[k] for k in range(3)]
+            e2 = [c[k] - a[k] for k in range(3)]
+            n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
+            area = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) ** 0.5 * step
+            u = (sum(uv[i][0] for i in t) / 3.0) % 1.0
+            v = (sum(uv[i][1] for i in t) / 3.0) % 1.0
+            k = (min(h - 1, int(v * h)) * w + min(w - 1, int(u * w))) * 4
+            if area > 0 and px[k + 3] >= 128:
+                val = colorsys.rgb_to_hsv(px[k] / 255.0, px[k + 1] / 255.0, px[k + 2] / 255.0)[2]
+                if val >= 0.12:
+                    samples.append((px[k], px[k + 1], px[k + 2], area))
+    if len(samples) < 2:
+        return None
+    first = max(samples, key=lambda s: s[3])
+    centres = [first[:3], max(samples, key=lambda s: sum((s[i] - first[i]) ** 2 for i in range(3)))[:3]]
+    for _ in range(10):
+        sums = [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
+        for r, g, b, wt in samples:
+            j = min((0, 1), key=lambda j: (r - centres[j][0]) ** 2 + (g - centres[j][1]) ** 2 + (b - centres[j][2]) ** 2)
+            sums[j][0] += r * wt
+            sums[j][1] += g * wt
+            sums[j][2] += b * wt
+            sums[j][3] += wt
+        centres = [tuple(s[i] / s[3] for i in range(3)) if s[3] else centres[j] for j, s in enumerate(sums)]
+    order = sorted((0, 1), key=lambda j: -sums[j][3])
+    return ["%02X%02X%02X" % tuple(min(255, int(x + 0.5)) for x in centres[j]) for j in order]
 
 
 def recoloured(parts, remap):
@@ -1318,7 +1429,7 @@ REBALANCED_PROGRESSION = [("Alpha Combat Suit", 0, 10, 15000, "Maktar Arena", 0)
                    ("Aegis Mark V", 3, 70, 500000, "Joba Arena", 1),
                    ("Infernox", 4, 85, 1000000, "Boldan", 2),
                    ("Carbonox", None, 95, 5000000, "Grelbin", 2)]
-SETTINGS = ("progression", "wrench_cheat", "class_numbers")
+SETTINGS = ("progression", "wrench_cheat", "class_numbers", "uya_pod", "carbonox_scaling")
 
 
 def read_settings(folder):
@@ -1341,19 +1452,25 @@ def write_settings(folder, settings):
     (folder / "settings.txt").write_text(text, encoding="utf-8")
 
 
-def yes_no(question, default):
+def yes_no(question, default, previews=None, labels=None):
+    """Yes or No; `labels` (3.6.1): the two answers' own names in place of Yes and No (the first the default)."""
+    if UI:
+        return UI.yes_no(question, default, previews, labels)
+    yes, no = (labels[0][0].lower(), labels[1][0].lower()) if labels else ("y", "n")
+    names = f"{labels[0]} = {yes.upper()}, {labels[1]} = {no.upper()}; " if labels else ""
     while True:
-        a = input(f"{question} (Y/N, Enter for {'Y' if default else 'N'}): ").strip().lower()
+        a = input(f"{question} ({names}{yes.upper()}/{no.upper()}, Enter for {yes.upper() if default else no.upper()}): ")
+        a = a.strip().lower()
         if not a:
             return default
-        if a in ("y", "yes", "n", "no"):
-            return a[0] == "y"
+        if a[:1] in (yes, no):
+            return a[:1] == yes
 
 
 def ask_progression(ticks, last, out):
     """Armor Progression, explained; `last` the choices of the last run (defaults otherwise)."""
     last = last or {"progression": True}
-    print("\n--- Armor Progression ---------------------------------------------------------------")
+    heading("Armor Progression")
     for title, table in (("Standard Progression", STANDARD_PROGRESSION),
                          ("\nRebalanced Progression", REBALANCED_PROGRESSION)):
         print(title + ":")
@@ -1372,21 +1489,395 @@ def ask_progression(ticks, last, out):
     out["progression"] = yes_no("Use Rebalanced Progression instead of Standard?", last.get("progression", True))
 
 
+_preview_dir = None  # 3.6.1: models built for the previews (the pod as the mod draws it), gone when the tool closes
+
+
+def preview_dir():
+    global _preview_dir
+    if _preview_dir is None:
+        import atexit
+        _preview_dir = Path(tempfile.mkdtemp(prefix="msf-preview-"))
+        atexit.register(shutil.rmtree, _preview_dir, True)
+    return _preview_dir
+
+
+def class_scales(level):
+    """{class: scale} of a level OpenRAC extracted (its manifest.json), {} when it has none."""
+    try:
+        got = json.loads((level / "manifest.json").read_text(encoding="utf-8"))["classes"]["moby"]
+        return {int(k): float(v["scale"]) for k, v in got.items() if isinstance(v, dict) and "scale" in v}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def station_previews(glb, port):
+    """3.6.1: each Cosmetics Station as it stands in the game, from the player's own files.
+    Modern: the pod as the mod draws it (msf_pod.pod_model: without its walls, which stand below the floor while it is
+    open; the terminal's screen in the HUD's blues, Megacorp's emblem; its glow faces added in the pulse of src/pods.h).
+    Classic: the Megacorp Vendor (class 11) with its screens in the stations' pulsing green (src/stations.h) and its logo
+    (class 1143) as Ratchet near it sees it (megacorp_vendor_update): 1.95 above it, at 2.5 times its class's scale, its
+    root turning 0.01 and its emblem -0.02 a frame, its lettering in the stations' green."""
+    pods = preview_dir() / "pod"
+    try:
+        if not (pods / "pod_glow.glb").is_file():
+            pods.mkdir(exist_ok=True)
+            mpod.pod_model(glb, pods, port, lambda s: None)
+        UI.set_model("pod_modern", pods, [{"rel": "pod.glb", "glow": {"rgb": [0, 0, 0]}},
+                                          {"rel": "pod_glow.glb", "add": True,
+                                           "glow": {"rgb": [1, 1, 1], "pulse": [120, -40, 10.053], "div": 255}}],
+                     "Cosmetics Station (Modern)")
+    except (OSError, ValueError, KeyError, ImportError):
+        UI.set_model("pod_modern", glb.parent.parent, [f"mobys/{glb.name}"], "Cosmetics Station (Modern)")
+    levels = [Path(p).parent.parent for p in sorted(glob.glob(str(port.parent / "level_*" / "mobys" / "moby_11.glb")))] \
+        if port else []
+    level = next((lv for lv in levels if (lv / "mobys" / "moby_1143.glb").is_file() and
+                  {11, 1143} <= set(class_scales(lv))), levels[0] if levels else None)
+    scale = class_scales(level) if level else {}
+    models = [{"rel": "mobys/moby_11.glb", "scale": scale.get(11, 1.0),
+               "glow": {"rgb": [1 / 3, 2, 2 / 3], "pulse": [96, 24, 3.0], "div": 128}}]
+    if 1143 in scale and 11 in scale:
+        models.append({"rel": "mobys/moby_1143.glb", "scale": scale[1143] * 2.5, "at": [0, 0, 1.95],
+                       "glow": {"rgb": [0x30 / 128, 0xF0 / 128, 0x50 / 128]}, "spin": {"0": 0.6, "1": -1.2}})
+    UI.set_model("pod_classic", level, models, "Cosmetics Station (Classic)")
+
+
+def imported_classes(mod):
+    """3.9.1: {key: class} of the last import (imports/catalogue.txt's class lines), for the previews of what it made."""
+    try:
+        lines = (mod / "imports" / "catalogue.txt").read_text(encoding="utf-8").splitlines() if mod else []
+    except OSError:
+        return {}
+    return {f[2]: int(f[1]) for f in (line.split("|") for line in lines) if len(f) == 3 and f[0] == "class" and f[1].isdigit()}
+
+
+def side_by_side(rels, gap):
+    """Models beside each other along y, `gap` apart (the game's units), for one preview."""
+    return [{"rel": r, "at": [0, (k - (len(rels) - 1) / 2) * gap, 0]} for k, r in enumerate(rels)]
+
+
+def dl_keys(t):
+    """A Deadlocked tick's looks (catalogue keys): an armor and its Duo, Ninja, a skin red and blue."""
+    if t >= DLMP_TICK:
+        c = DL_MP[t - DLMP_TICK][0]
+        return [f"md{c:04x}", f"md{c:04x}b"]
+    return [f"dn{NINJA[0]}"] if t == DL_TICK + NINJA[0] else [f"dl{t - DL_TICK}", f"dl{t - DL_TICK}d"]
+
+
+def look_specs(folder, classes, key, at=None):
+    """3.9.4: a look of the last import as the preview draws it ([{rel, at}]): a Deadlocked armor without his head and
+    with its own helmet on, as it is worn (its ~body class, and its helmet class where the game's helmet piece puts
+    it: `at`, helmet_at's); another look, its class. [] when its files aren't there."""
+    if key not in classes:
+        return []
+    body, hat = classes.get(f"{key}.~body"), classes.get(f"helmet.{key}")
+    if at and body and hat and (folder / "mobys" / f"moby_{body}.glb").is_file() and (folder / "mobys" / f"moby_{hat}.glb").is_file():
+        return [{"rel": f"mobys/moby_{body}.glb"}, {"rel": f"mobys/moby_{hat}.glb", "at": list(at)}]
+    f = f"mobys/moby_{classes[key]}.glb"
+    return [{"rel": f}] if (folder / f).is_file() else []
+
+
+def helmet_at(port):
+    """Where a helmet class's origin sits on him: his head joint less the game's helmet piece's joint 1 (as made)."""
+    try:
+        j8 = mp.Glb.read(port / "mobys" / "moby_0.glb").bind_position(mp.HEAD_JOINT)
+        j1 = mp.Glb.read(port / "mobys" / "moby_1290.glb").bind_position(1)
+        return tuple(j8[k] - j1[k] for k in range(3))
+    except (OSError, ValueError, KeyError, IndexError, AttributeError):
+        return None
+
+
+def beside(looks, gap):
+    """Looks ([{rel, at}] each) side by side along y, `gap` apart."""
+    return [dict(sp, at=[a + b for a, b in zip(sp.get("at", [0, 0, 0]), [0, (k - (len(looks) - 1) / 2) * gap, 0])])
+            for k, look in enumerate(looks) for sp in look]
+
+
+def dl_previews(mod, entries, port):
+    """3.9.1: each Deadlocked armor (and its Duo) and multiplayer skin (red and blue) on his skeleton, as the last import
+    made it. 3.9.2: one it didn't make is made from the disc while the pages are up (bg_start): "wait" until then.
+    3.9.4: an armor with its own helmet on in place of his head, as it is worn."""
+    have, previews, at = imported_classes(mod), {}, helmet_at(port) if port else None
+    for t, line in entries:
+        pid, title = f"dl{t}", line.split("   ")[0]
+        looks = [look_specs(mod / "imports", have, k, at) for k in dl_keys(t)] if mod else []
+        looks = [x for x in looks if x]
+        if looks:
+            UI.set_model(pid, mod / "imports", beside(looks, 12.8), title)
+        else:
+            UI.previews[pid] = {"kind": "wait", "title": title}
+            bg_when("dl", lambda got, pid=pid, t=t, title=title: UI.set_model(
+                pid, got[0] if got else None, beside([got[1][k] for k in dl_keys(t) if k in got[1]] if got else [], 12.8), title))
+        previews[t] = pid
+    return previews
+
+
+SHIP_PARTS = [(4305, False), (4308, True), (4314, True), (4318, True), (4325, True), (4742, False), (4311, False),
+              (4323, False)]  # 3.9.2: the Ship Shack's default ship (Slim's Customs' SLOTS, each slot's first part), (class, pair)
+
+
+def ship_paint_previews(port, pictures, paints):
+    """3.9.1: each Up Your Arsenal paint on the Star Explorer, from the player's own files. 3.9.2: the whole ship as the
+    Ship Shack builds it by default (its parts at level_24, each at its class's scale, a pair's twin mirrored, as Slim's
+    Customs shows it), the paint swapped in on the page; without those parts, the hull alone."""
+    lv24 = port.parent / "level_24" if port else None
+    if lv24 and all((lv24 / "mobys" / f"moby_{c}.glb").is_file() for c, _ in SHIP_PARTS):
+        src, scales, parts = lv24, class_scales(lv24), SHIP_PARTS
+    else:
+        levels = ([port] + sorted(port.parent.glob("level_*"))) if port else []
+        src = next((lv for lv in levels if (lv / "mobys" / "moby_3412.glb").is_file()), None)
+        scales, parts = {}, [(3412, False)]
+    if not src:
+        return None
+    d = preview_dir() / "ship"
+    (d / "mobys").mkdir(parents=True, exist_ok=True)
+    (d / "textures").mkdir(exist_ok=True)
+    models = []
+    for c, pair in parts:
+        data = (src / "mobys" / f"moby_{c}.glb").read_bytes()
+        (d / "mobys" / f"moby_{c}.glb").write_bytes(data)
+        doc = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]].decode("utf-8"))
+        for image in doc.get("images", []):  # its pictures (the paint, the chrome) beside it
+            tail = image.get("uri", "").rsplit("/", 1)[-1]
+            if tail and (src / "textures" / tail).is_file() and not (d / "textures" / tail).exists():
+                shutil.copyfile(src / "textures" / tail, d / "textures" / tail)
+        spec = {"rel": f"mobys/moby_{c}.glb", "scale": scales.get(c, 1.0)}
+        models += [spec, dict(spec, mirror=True)] if pair else [spec]
+    previews = {}
+    for v, name in paints:
+        png = gc_picture(port, UYA_FROM_GC[v]) if v in UYA_FROM_GC else (pictures / f"ship_paint_{v:02d}.png" if pictures else None)
+        if not png or not png.is_file():
+            continue
+        shutil.copyfile(png, d / "textures" / f"paint_{v:02d}.png")
+        UI.set_model(f"paint{v}", d, [dict(m, swap={"moby_1300.png": f"paint_{v:02d}.png"}) for m in models], name)
+        previews[v] = f"paint{v}"
+    return previews or None
+
+
+APH_NOTE = ("Aphelion's paints are the most intensive part of the install and cannot show previews as they must first be "
+            "built. If you are running this installer for the first time, you will see none.")
+
+
+def aphelion_preview(mod, pid="aphelion", title="Aphelion"):
+    """3.9.1: the Aphelion in her own colours with her wings open, as the last import made her (its moby_<n>_open.glb,
+    whose buffer is ship_aphelion.bin beside it). 3.9.2: before one, made from Tools of Destruction while the pages
+    are up (bg_start: msf_ships.preview): "wait" until then."""
+    c = imported_classes(mod).get("ship.aphelion.o")
+    if c and (mod / "imports" / "mobys" / f"moby_{c}_open.glb").is_file():
+        UI.set_model(pid, mod / "imports", [f"mobys/moby_{c}_open.glb"], title)
+    else:
+        UI.previews[pid] = {"kind": "wait", "title": title}
+        bg_when("aph", lambda got: UI.set_model(pid, got.parent.parent if got else None,
+                                                ["mobys/" + got.name] if got else [], title))
+    return pid
+
+
+def aphelion_previews(mod, rows):
+    """3.9.4: each paint's row: the Aphelion in that paint as the last import built her (wings open); a paint it didn't
+    build, her own colours with APH_NOTE (her paints are built by the import alone: too long to make for the page)."""
+    have, pack = imported_classes(mod), {}
+    try:  # a pack's paint (paint|n|...|pack#slot): her class is ship.aphelion.m<n>
+        for f in (line.split("|") for line in (mod / "imports" / "catalogue.txt").read_text(encoding="utf-8").splitlines()):
+            if f[0] == "paint" and len(f) > 7:
+                pack[f[7]] = f"m{f[1]}"
+    except (OSError, TypeError):
+        pass
+    note, out = aphelion_preview(mod, "aph_note", APH_NOTE), {}
+    for k, line in rows:
+        c = have.get(f"ship.aphelion.{k if k.startswith('g') else pack.get(k)}")
+        if c and (mod / "imports" / "mobys" / f"moby_{c}_open.glb").is_file():
+            UI.set_model(f"aph_{k}", mod / "imports", [f"mobys/moby_{c}_open.glb"], line.split("   ")[0])
+            out[k] = f"aph_{k}"
+        else:
+            out[k] = note
+    return out
+
+
+# 3.9.2: the previews a first import has nothing for, made from the discs in the background while the pages are up
+_bg = {"started": set(), "done": {}, "then": {}}
+_bg_lock = threading.Lock()
+
+
+def bg_when(name, fn):
+    """Calls fn(what was made, or None) once `name` is made ("dl": (folder, {key: class}); "aph": the .glb), now if it
+    is (or was never started)."""
+    with _bg_lock:
+        if name in _bg["started"] and name not in _bg["done"]:
+            _bg["then"].setdefault(name, []).append(fn)
+            return
+        got = _bg["done"].get(name)
+    fn(got)
+
+
+def _bg_run(jobs):
+    for name, job in jobs:
+        try:
+            got = job()
+        except Exception:  # the placeholder, as before
+            got = None
+        with _bg_lock:
+            _bg["done"][name] = got
+            then = _bg["then"].pop(name, [])
+        for fn in then:
+            fn(got)
+
+
+def bg_start(port, mod, dl_iso, tod):
+    """Once a run: Deadlocked's looks (dl_bodies, every one, into a folder of their own) when the last import left any
+    out, and the Aphelion (msf_ships.preview) when it left her out."""
+    jobs = []
+    have = imported_classes(mod)
+    ticks = [DL_TICK + p for p, _ in DEADLOCKED] + [DL_TICK + NINJA[0]] + [DLMP_TICK + n for n in range(len(DL_MP))]
+    at = helmet_at(port)
+    if dl_iso and "dl" not in _bg["started"] and not all(any(look_specs(mod / "imports", have, k, at) for k in dl_keys(t))
+                                                           if mod else False for t in ticks):
+        def dl_job():
+            import msf_deadlocked as md
+            d = preview_dir() / "dl"
+            (d / "mobys").mkdir(parents=True, exist_ok=True)
+            (d / "textures").mkdir(exist_ok=True)
+            sk, head, _, _, bodies, _ = gc_bodies(port, d)
+            gc_head = mp.split(bodies[0]["prims"], head)[1]
+            cat = Catalogue(d / "none.txt")
+            more, hats = dl_bodies(dl_iso, set(ticks), d, cat, taken_classes(port) | {6033}, sk, gc_head, lambda s: None)
+            neck = md.neck([sk.bind_position(j) for j in range(len(sk.skeleton_parents()))], gc_head)
+            classes = {f[2]: int(f[1]) for f in (line.split("|") for line in cat.lines) if f[0] == "class"}
+            looks = {}
+            for b in more:  # an armor without his head, its own helmet on (the import's ~body and helmet, together)
+                k = b["id"]
+                if k in hats:
+                    mp.write_class(d / "mobys" / f"{k}_worn.glb", sk, mp.split(b["prims"], head)[0] + neck + hats[k]["prims"],
+                                   f"{k}_worn")
+                    looks[k] = [{"rel": f"mobys/{k}_worn.glb"}]
+                elif k in classes:
+                    looks[k] = [{"rel": f"mobys/moby_{classes[k]}.glb"}]
+            for f in (d / "mobys").glob("*.glb"):  # the game's own pictures they name (his fur, the chrome), beside them
+                data = f.read_bytes()
+                for image in json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]]).get("images", []):
+                    tail = image.get("uri", "").rsplit("/", 1)[-1]
+                    if tail and (port / "textures" / tail).is_file() and not (d / "textures" / tail).exists():
+                        shutil.copyfile(port / "textures" / tail, d / "textures" / tail)
+            return d, looks
+        jobs.append(("dl", dl_job))
+    c = have.get("ship.aphelion.o")
+    if tod and "aph" not in _bg["started"] and not (c and (mod / "imports" / "mobys" / f"moby_{c}_open.glb").is_file()):
+        jobs.append(("aph", lambda: ms.preview(port, tod, preview_dir() / "aph")))
+    if jobs:
+        with _bg_lock:
+            _bg["started"].update(name for name, _ in jobs)
+        threading.Thread(target=_bg_run, args=(jobs,), daemon=True).start()
+
+
+def card_glb(picture, side):
+    """A square card of `picture` (a name in ../textures/), `side` across, standing on the ground facing x."""
+    w = mp._Writer()
+    h = side / 2
+    part = {"attrs": {"POSITION": ([(0, -h, 0), (0, h, 0), (0, h, side), (0, -h, side)], 5126, "VEC3", False),
+                      "NORMAL": ([(1, 0, 0)] * 4, 5126, "VEC3", False),
+                      "TEXCOORD_0": ([(1, 1), (0, 1), (0, 0), (1, 0)], 5126, "VEC2", False)},
+            "tris": [(0, 1, 2), (0, 2, 3)], "uri": "../textures/" + picture, "metal": False,
+            "material": {"name": picture[:-4], "doubleSided": True, "alphaMode": "MASK"}}
+    return w.glb({"scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+                  "meshes": [{"primitives": [w.primitive(part, False)]}]})
+
+
+def ammo_previews(preview_iso, port, mod, discs):
+    """3.9.1: the ammo crate (class 511) and ammo drop (class 3291) as the preview disc has them and as the release
+    does, for its question's two answers; None when they can't be read. The crate is the game's model in each picture;
+    the ammo drop, which OpenRAC's files keep without its picture, is shown as its picture on a card."""
+    import msf_preview
+    import msf_ui
+    levels = ([port] + sorted(port.parent.glob("level_*"))) if port else []
+    crate = next((lv / "mobys" / "moby_511.glb" for lv in levels if (lv / "mobys" / "moby_511.glb").is_file()), None)
+    if not crate:
+        return None
+    try:
+        pics = msf_preview.pictures(preview_iso, msf_ui.find_gc_disc(mod, discs))
+    except Exception:
+        return None
+    d = preview_dir() / "ammo"
+    (d / "mobys").mkdir(parents=True, exist_ok=True)
+    (d / "textures").mkdir(exist_ok=True)
+    doc = json.loads(crate.read_bytes()[20:20 + struct.unpack_from("<I", crate.read_bytes(), 12)[0]])
+    own = [i.get("uri", "").rsplit("/", 1)[-1] for i in doc.get("images", [])]
+    ids = []
+    for which, title in (("preview", "August 8 2003 Preview"), ("release", "Retail")):
+        rels = []
+        if (511, which) in pics:
+            (d / "textures" / f"crate_{which}.png").write_bytes(pics[(511, which)])
+            data = crate.read_bytes()
+            if own:  # the crate's picture: the disc's in its place
+                length = struct.unpack_from("<I", data, 12)[0]
+                j = json.loads(data[20:20 + length])
+                for image in j.get("images", []):
+                    if image.get("uri", "").rsplit("/", 1)[-1] == own[0]:
+                        image["uri"] = f"../textures/crate_{which}.png"
+                text = json.dumps(j, separators=(",", ":")).encode("utf-8")
+                text += b" " * (-len(text) % 4)
+                rest = data[20 + length:]
+                data = struct.pack("<4sII", b"glTF", 2, 20 + len(text) + len(rest)) + struct.pack("<I4s", len(text), b"JSON") + text + rest
+            (d / "mobys" / f"crate_{which}.glb").write_bytes(data)
+            rels.append(f"mobys/crate_{which}.glb")
+        if (3291, which) in pics:
+            (d / "textures" / f"drop_{which}.png").write_bytes(pics[(3291, which)])
+            (d / "mobys" / f"drop_{which}.glb").write_bytes(card_glb(f"drop_{which}.png", 14.0))
+            rels.append(f"mobys/drop_{which}.glb")
+        UI.set_model(f"ammo_{which}", d if rels else None, side_by_side(rels, 32.0), f"{title}: Ammo Crate and Ammo Drop")
+        ids.append(f"ammo_{which}")
+    return tuple(ids)
+
+
+def ask_pod(discs, port, last, out):
+    """The Up Your Arsenal Armor Vendor (msf_pod): asked when its sources are there; returns what is missing."""
+    glb = mpod.find_glb(port)
+    if not discs or not glb:
+        out["uya_pod"] = False
+        return "Up Your Arsenal's disc image (its armor vendor)" if not discs else \
+            "OpenRAC's Up Your Arsenal (its armor vendor: play it once with OpenRAC)"
+    heading("Cosmetics Stations")  # 3.6.1: the user's wording
+    print("MSF allows Ratchet to change his appearance at Cosmetics Stations across most levels, for free! Using these "
+          "stations, you can select any Look or Armor that you have unlocked in that save. As the mod has gone on, the "
+          "Cosmetics Station has seen an overhaul from a recolored Megacorp Vendor (Classic) to an UYA Armor Station "
+          "(Modern). You can choose one or the other. There is no practical difference between the two in function, "
+          "except that the Modern station includes all of the animations of the Armor Vendor from UYA, including the "
+          "few second wait time as the camera pans after selecting a new Look.")
+    if UI:  # 3.6.0: each answer's station beside them (3.6.1: as the game shows it)
+        station_previews(glb, port)
+    out["uya_pod"] = yes_no("Pick a Station", (last or {}).get("uya_pod", True), ("pod_modern", "pod_classic"),
+                            ("Modern", "Classic"))
+    return None
+
+
 def ask_wrench_numbers(last, out):
-    """Wrench Cheat and Class numbers, each explained."""
+    """Wrench Cheat, Class numbers and Carbonox scaling, each explained."""
     last = last or {"wrench_cheat": False, "class_numbers": False}
-    print("\n--- Wrench Cheat --------------------------------------------------------------------")
+    heading("Wrench Cheat")
     print("All three Omniwrenches (8000, 10000, 12000) from the start, swapped at Ratchet's ship.")
     out["wrench_cheat"] = yes_no("Use Wrench Cheat?", last.get("wrench_cheat", False))
-    print("\n--- Class numbers -------------------------------------------------------------------")
+    heading("Class numbers")
     print("For modders: Show the class number of each Ratchet cosmetic that is installed by Model Swap")
     print("Framework beside its name in-game so that you can keep track of which slots are and are not")
     print("free. This option is not necessary for normal gameplay and does not affect anything else.")
     out["class_numbers"] = yes_no("Show class numbers?", last.get("class_numbers", False))
+    heading("Carbonox Damage Reduction Scaling (For Slim's Endgame and NG++)")  # 3.6.1: the user's wording
+    print("Along with the Armor Rebalance option, MSF can also grant Carbonox armor a gradually building threshold to "
+          "completely ignore weak hits, starting at Challenge Mode 3 and capping out at Challenge Mode 8. This is meant "
+          "to complement the rising difficulty of overhaul mods such as Slim's Endgame by myself and NG++ by Keros. This "
+          "is off by default so that it does not unbalance your game if you do not use one of those mods, but the option "
+          "is here either way.")
+    out["carbonox_scaling"] = yes_no("Use Carbonox scaling?", last.get("carbonox_scaling", False))
 
 
-def tick_list(entries, ticks):
-    """Shows `entries` ((tick, line)) with their boxes until Enter; returns the ticks kept."""
+def tick_list(entries, ticks, previews=None):
+    """Shows `entries` ((tick, line)) with their boxes until Enter; returns the ticks kept. `previews` ({tick: id}, set
+    with UI.set_model) shows each one's preview beside the list (3.6.0)."""
+    if UI and entries:
+        if previews is None:  # 3.6.0: the preview beside every list; until its models are wired, the placeholder
+            previews = {}
+            for t, line in entries:
+                pid = f"ph{len(UI.previews)}"
+                UI.previews[pid] = {"kind": "none", "title": line.split("   ")[0]}
+                previews[t] = pid
+        return UI.ticks(entries, set(ticks) & {t for t, _ in entries}, previews)
     ticks = set(ticks)
     while entries:
         print()
@@ -1407,6 +1898,9 @@ def tick_list(entries, ticks):
 
 
 def heading(title):
+    if UI:
+        UI.heading(title)
+        return
     print(f"\n--- {title} " + "-" * max(3, 84 - len(title)))
 
 
@@ -1484,6 +1978,13 @@ def run(args, picks, log):
         clean_levels(mod)
     sk, head, j6, j8, bodies, helmets = gc_bodies(port, target)
     game_looks(port, target, cat)
+    args.uya_pod_ok = False  # the Up Your Arsenal Armor Vendor (msf_pod): its pod, sounds and camera path
+    pod_discs, pod_glb = [d for d in args.discs if d[1].game == "rac3"], mpod.find_glb(port)
+    if getattr(args, "uya_pod", False) and pod_discs and pod_glb:
+        try:
+            args.uya_pod_ok = mpod.pod_import(pod_discs[0][0], pod_glb, target, log, port)
+        except Exception as e:  # the Cosmetics Stations stay
+            log(f"Up Your Arsenal Armor Vendor: not imported ({e}): the Cosmetics Stations stay")
     pivot = (j8[0], j8[1], sk.bind_position(EAR_JOINT)[2])  # his ear roots' height
     gc_head = mp.split(bodies[0]["prims"], head)[1]
     discs = [d for d in args.discs if d[1].game == "rac3"]
@@ -1607,6 +2108,24 @@ def run(args, picks, log):
         import msf_deadlocked as md
         dl_neck = md.neck([sk.bind_position(j) for j in range(len(sk.skeleton_parents()))], gc_head)
 
+    # 3.3.0: the swatches of the versions (the original is the grid's first cell, with none): a colour's from its
+    # recoloured parts, a Duo's or a blue's from its parts whose pictures its look's haven't
+    sw_dirs, sw_cache = (target / "textures", port / "textures"), {}
+    by_id = {b["id"]: b for b in bodies}
+
+    def twin_parts(b):
+        i = b["id"]
+        base = by_id.get(i[:-1]) if (i.startswith("dl") and i.endswith("d")) or (i.startswith("md") and len(i) == 7) \
+            else None
+        if not base:
+            return None
+        seen = set()
+        for p in base["prims"]:
+            f = p["uri"] and picture_file(p["uri"], sw_dirs)
+            if f:
+                seen.add(hashlib.md5(f.read_bytes()).digest())
+        return [p for p in b["prims"] if p["uri"] and (lambda f: f and hashlib.md5(f.read_bytes()).digest() not in seen)(
+            picture_file(p["uri"], sw_dirs))]
     for b in bodies:
         booted(b, b["slot"] and 6000 + b["slot"], b["prims"])  # the game's own look (class 0, 6001, 6002)
     for b in bodies:
@@ -1627,6 +2146,13 @@ def run(args, picks, log):
         for n, cname, remap in looks:
             if n:
                 cat.lines.append(f"colour|{b['id']}|{n}|{cname}")
+            twin = None if n else twin_parts(b)
+            sw = swatch(mp.split([p for p in recoloured(b["prims"], remap) if p["uri"] and p["uri"].rsplit("/", 1)[-1]
+                                  not in {q["uri"].rsplit("/", 1)[-1] for q in b["prims"] if q["uri"]}], head)[0],
+                        sw_dirs, sw_cache) if n else swatch(mp.split(twin if twin is not None else b["prims"], head)[0],
+                                                            sw_dirs, sw_cache)  # 3.8.0: an original's own too (a helmet's cell)
+            if sw:
+                cat.lines.append(f"swatch|{b['id']}|{n}|{sw[0]}|{sw[1]}")
             forms = [("-", b["prims"])] if n else []
             if b["own"]:
                 forms.append(("none", with_head))
@@ -1682,6 +2208,14 @@ def run(args, picks, log):
                 keys={f"m{f[1]}": f[7] for f in rows}):
         log("Ships: buy them at the Ship Shack (Square, Browse Customs)")
     wrench_files(target, port, cat)
+    msab.build(port, target, cat, log)  # 3.5.0: Up Your Arsenal's lightsaber for Wrench Swap
+    try:  # 3.8.0: the icons Going Commando has none of (msf_icons)
+        ids = {b["id"] for b in bodies}
+        micons.build(target, cat, bodies, head, j6[2], helmets, sw_dirs,
+                     discs[0][0] if discs and ids & set(micons.UYA_HUD.values()) else None,
+                     dls[0][0] if dls and ids & set(micons.DL_HUD.values()) else None, log)
+    except Exception as e:  # the stations keep their old icons
+        log(f"Icons: not made ({e})")
     level = level_files(target, port, cat)
     for f in glob.glob(str(target / "textures" / "*.png")):
         cat.files.append("textures/" + Path(f).name)
@@ -1702,7 +2236,38 @@ def main():
     ap.add_argument("--iso-folder")
     ap.add_argument("--from-game", action="store_true")  # opened by the mod as the game started
     ap.add_argument("--folder")  # the player's folder for Slim's Customs packs
+    ap.add_argument("--console", action="store_true")  # 3.4.0: the questions in the console, not the browser's pages
     args = ap.parse_args()
+    if not args.all and not args.console:
+        global UI
+        import msf_ui
+        UI = msf_ui.Ui()
+        UI.pick_folder = pick_folder
+        console = sys.stdout
+        sys.stdout = msf_ui._Writer(UI, console)
+        try:
+            msf_ui.serve(UI, lambda ui: flow(args))
+        finally:
+            sys.stdout = console
+        return
+    flow(args)
+
+
+def close(text=""):
+    """The end of a run: the console waits for Enter; the pages show what was printed and their Close."""
+    if UI:
+        UI.message(text)
+        return
+    if text:
+        print(text)
+    input("\nPress Enter to close.")
+
+
+_music_started = False
+_found = None  # 3.6.0: the games found on their own, once a run (Back runs the flow again)
+
+
+def flow(args):
     # OpenRAC's disc readers: extractor/ (older builds: editor/; an update can leave an old editor/ behind)
     editor = next((Path(args.openrac) / d for d in ("extractor", "editor")
                    if (Path(args.openrac) / d / "level.py").is_file()), Path(args.openrac) / "editor")
@@ -1710,31 +2275,37 @@ def main():
     os.chdir(editor)
     ap_folder = args.folder or (str(remembered_folder()) if remembered_folder() else None)
     args.folder_path = ap_folder  # Tools of Destruction's files are looked for in it too (msf_ships)
-    args.discs = find_discs(args.iso_folder or ap_folder)
-    uya = [d for d in args.discs if d[1].game == "rac3"]
-    dl = [d for d in args.discs if d[1].game == "rac4"]
-    if args.all:
+    args.tod_path = None
+    if args.all:  # 3.6.0: the games found as the pages find them (OpenRAC's own copies first)
+        import msf_sources
+        values, _ = msf_sources.find(find_mod(args.mod))
+        args.discs = find_discs(args.iso_folder) if args.iso_folder else \
+            [(Path(values[k]), msf_sources.identify(values[k])) for k in ("uya", "dl") if values.get(k)]
+        args.discs = [d for d in args.discs if d[1] is not None]
+        uya = [d for d in args.discs if d[1].game == "rac3"]
+        dl = [d for d in args.discs if d[1].game == "rac4"]
         args.packs = read_packs(Path(ap_folder) if ap_folder else None, print)
         args.uya_paints = {v for v, *_ in UYA_PAINTS}
         args.aph_skip = set()
         found = find_mod(args.mod)
         last = read_settings(found / "imports") if found else None
+        args.uya_pod = bool((last or {}).get("uya_pod"))
         mod, target = run(args, ({p for p, *_ in UYA} if uya else set()) |
                           ({DL_TICK + p for p, _ in DEADLOCKED + [NINJA]} if dl else set()) |
                           ({DLMP_TICK + n for n in range(len(DL_MP))} if dl else set()) |
                           {MP_TICK + n for n in range(len(MP_SKINS))}, print)
-        write_settings(target, last or {"progression": True})
+        write_settings(target, dict(last or {"progression": True}, uya_pod=args.uya_pod_ok))
         print("Written to", target)
         return
     mod = find_mod(args.mod)
     print("Slim Cognito's; The only inspections we pass are yours.\n")
-    print("Model Swap Framework: Import Looks\n")
+    print("Model Swap Framework Installer\n")
     if showroom_on(mod):
         warning_box(["Showroom Star Explorer is turned on.",
                      "It is part of Model Swap Framework now, and the two can't run together.",
                      "Turn Showroom Star Explorer off in the launcher (Mods tab) to use",
-                     "Model Swap Framework, then run Import Looks again."])
-        input("\nPress Enter to close.")
+                     "Model Swap Framework, then run the Model Swap Framework Installer again."])
+        close()
         return
     last_settings = read_settings(mod / "imports") if mod else None
     try:
@@ -1742,20 +2313,53 @@ def main():
     except (OSError, ValueError):
         last = {}
     print("Mod:", mod if mod else "not found (files go beside this tool; move imports into the mod's folder)")
-    if not ap_folder:  # the one question (the discs and packs are found in it): asked until a folder is chosen
-        print()
-        picked = ask_folder()
-        if picked:
-            ap_folder = str(picked)
-            args.folder_path = ap_folder
-            args.discs = find_discs(args.iso_folder or ap_folder)
-            uya = [d for d in args.discs if d[1].game == "rac3"]
-            dl = [d for d in args.discs if d[1].game == "rac4"]
-    print("Your folder:", ap_folder or "none")
+    if UI:  # 3.4.0: the first page
+        print("\nEach page asks one thing: choose, then Next (or swipe, the arrow keys, or a controller's A).")
+        print("Back goes to the page before. Nothing is imported until the last page.")
+        UI.info("Model Swap Framework Installer")
+    # 3.6.0 (the user's): the other games found on their own (OpenRAC's own copies first, then the usual places), then
+    # one page of path boxes to fill in what wasn't found
+    import msf_sources
+    global _found
+    if _found is None:
+        _found = msf_sources.find(mod)
+    values, isos = _found
+    if UI:
+        heading("Games to Import")
+        values = UI.sources(msf_sources.BOXES, dict(values))
+    else:
+        heading("Your other games")
+        for key, title, _, _, _ in msf_sources.BOXES:
+            ok, note = msf_sources.check(key, values.get(key, ""))
+            print(f"{title}: {values.get(key) or 'not found'}" + (f"  ({note})" if ok is False else ""))
+            if not values.get(key):
+                values[key] = input("  Its path (Enter to skip): ").strip().strip('"').strip("'")
+    msf_sources.remember(values)
+    ap_folder = values.get("packs") or None
+    args.folder_path = ap_folder
+    args.tod_path = values.get("tod") or None
+    args.discs = [(Path(values[k]), msf_sources.identify(values[k])) for k in ("uya", "dl")
+                  if values.get(k) and msf_sources.check(k, values[k])[0]]
+    global ISOS_SEEN
+    ISOS_SEEN = [Path(values["preview"])] if values.get("preview") else []
+    ISOS_SEEN += [i for i in isos if i not in ISOS_SEEN]
+    uya = [d for d in args.discs if d[1].game == "rac3"]
+    dl = [d for d in args.discs if d[1].game == "rac4"]
     port = find_port(args.port, mod)
+    global _music_started
+    if UI and not _music_started:  # 3.4.0: the Ship Shack's music while the pages are up
+        import threading
+        import msf_ui
+        iso = msf_ui.find_gc_disc(mod, args.discs)
+        if iso:
+            _music_started = True
+            threading.Thread(target=msf_ui.shack_music, args=(iso, UI), daemon=True).start()
     mp_found = find_uya_port(port) is not None
     uya_pictures = find_uya_paints(port)
-    tod = ms.find_tod(ap_folder)
+    tod_at = Path(args.tod_path) if args.tod_path else None
+    tod = ms.find_tod(str(tod_at if tod_at.is_dir() else tod_at.parent)) if tod_at else None
+    if UI:  # 3.9.2: the Deadlocked and Aphelion previews a first import has nothing for, made meanwhile
+        bg_start(port, mod, dl[0][0] if dl else None, tod)
     missing = []
     # The catalogue of the last run: what was imported then is ticked now (the first time: everything)
     keys = []
@@ -1790,18 +2394,33 @@ def main():
             ticks = {t for t in ticks if t < MP_TICK} | {MP_TICK + n for n, (c, _) in enumerate(MP_SKINS) if f"mp{c}" in keys}
         if entries:
             heading("Up Your Arsenal Looks")
-            picks |= tick_list(entries, ticks)
+            previews = {}
+            if UI:  # 3.6.0: each look's model, from OpenRAC's Up Your Arsenal (its hero looks: class 6000 + pack, 0 his own)
+                looks_at, mp_at = find_uya_looks(port), find_uya_port(port)
+                for t, line in entries:
+                    if t < MP_TICK:
+                        UI.set_model(f"uya{t}", looks_at, [f"mobys/moby_{6000 + t if t else 0}.glb"], line.split("   ")[0])
+                        previews[t] = f"uya{t}"
+                    else:
+                        c, name = MP_SKINS[t - MP_TICK]
+                        UI.set_model(f"mp{c}", mp_at, [f"mobys/moby_{c}.glb"], name)
+                        previews[t] = f"mp{c}"
+            picks |= tick_list(entries, ticks, previews)
     ask_progression(picks, last_settings, settings)
+    pod_missing = ask_pod(uya, port, last_settings, settings)
+    if pod_missing:
+        missing.append(pod_missing)
+    args.uya_pod = settings["uya_pod"]
     if want_uya and uya_pictures:
-        heading("Up Your Arsenal Ship Paints")
-        print("New paints for the Star Explorer (and the Aphelion), bought at the Ship Shack (Square, Browse Customs).")
-        print("Up Your Arsenal's other paints are Going Commando's own, so they are left out.")
+        heading("UYA: Ship Paints")
+        print("The Ship Paints that MSF can import and add to the Ship Shack from UYA.")
         # ticked: those picked last time, and any paint added since (uya_known; before it, all but Hooked On Onyx)
         known = set(last.get("uya_known", [v for v, *_ in UYA_PAINTS if v not in UYA_FROM_GC]))
         args.uya_paints = tick_list([(v, name + ("   (Going Commando's unused paint)" if v in UYA_FROM_GC else ""))
                                      for v, name, *_ in UYA_PAINTS],
                                     set(last.get("uya_paints", [v for v, *_ in UYA_PAINTS])) |
-                                    {v for v, *_ in UYA_PAINTS if v not in known})
+                                    {v for v, *_ in UYA_PAINTS if v not in known},
+                                    ship_paint_previews(port, uya_pictures, [(v, n) for v, n, *_ in UYA_PAINTS]) if UI else None)
         last["uya_known"] = [v for v, *_ in UYA_PAINTS]
 
     # Deadlocked / Gladiator: its armors, Ninja Ratchet, its multiplayer skins (the disc)
@@ -1822,7 +2441,8 @@ def main():
                     ticks |= {t for t, _ in entries if t >= DLMP_TICK}
                 elif not any(f"md{c:04x}" in keys for c in DL_MP_ADDED):
                     ticks |= {DLMP_TICK + n for n, (c, _) in enumerate(DL_MP) if c in DL_MP_ADDED}
-            picks |= tick_list(entries, ticks)
+            heading("Deadlocked Looks")
+            picks |= tick_list(entries, ticks, dl_previews(mod, entries, port) if UI else None)
             last["dl"] = True
         else:
             last["dl"] = False
@@ -1832,15 +2452,16 @@ def main():
     # Tools of Destruction: the Aphelion, in each paint it can be built in
     args.aph_skip = set()
     if tod:
-        heading("Tools of Destruction: the Aphelion")
-        print(f"Found: {tod.name}. The Aphelion comes in its Original Colors and in each paint ticked here")
-        print("(paints from your .zip and .rar packs are chosen further on).")
+        heading("TOD: Aphelion")
+        print("Aphelion comes in her original textures from Tools of Destruction as well as any Ship Paints you choose, "
+              "from the standard GC paints to your imported UYA paints and even custom packs created in the Slim's "
+              "Customs workshop.")
         aph = [(f"g{v}", name) for v, name in enumerate(GC_PAINTS) if v != 17 or (
             (mod / "assets" / "showroom_silver.png").is_file() if mod else False)] + \
               [(f"Up Your Arsenal#{UYA_PAINT_SLOT + v}", f"{name}   (Up Your Arsenal)") for v, name, *_ in UYA_PAINTS
                if v in args.uya_paints]
         skipped = set(last.get("aph_skip", []))
-        kept = tick_list(aph, {k for k, _ in aph if k not in skipped})
+        kept = tick_list(aph, {k for k, _ in aph if k not in skipped}, aphelion_previews(mod, aph) if UI else None)
         args.aph_skip = {k for k, _ in aph if k not in kept} | (skipped - {k for k, _ in aph})
     else:
         missing.append("Tools of Destruction")
@@ -1851,9 +2472,10 @@ def main():
     import msf_preview
     preview, want_preview = msf_preview.find(ISOS_SEEN), None
     if preview:
-        heading(msf_preview.NAME)
-        print(f"Found: {preview.name}. Its ammo crate and ammo drop replace the game's own.")
-        want_preview = yes_no("Install the preview's Ammo Crate and Ammo Drop?", last.get("preview", True))
+        heading("GC: August 8 2003 Preview")
+        print("MSF can import the Ammo Crate and Ammo Drop textures from the Preview.")
+        pv = ammo_previews(preview, port, mod, args.discs) if UI else None  # 3.9.1: the preview's and the retail's
+        want_preview = yes_no("Install the preview's Ammo Crate and Ammo Drop?", last.get("preview", True), pv)
         last["preview"] = want_preview
     else:
         missing.append(msf_preview.NAME)
@@ -1870,7 +2492,7 @@ def main():
                            + (f", {len(p['looks'])} looks" if p["looks"] else "")
                            + (f" ({n} of them armors)" if (n := sum(1 for lk in p["looks"] if pack_armor(lk))) else "")
                            + ")") for p in packs],
-                         {p["file"] for p in packs if p["file"] not in off})
+                         {p["file"] for p in packs if p["file"] not in off}, {})  # 3.9.1: no preview here
         args.packs = [p for p in packs if p["file"] in kept]
         armors = [(lk, pack_armor(lk)) for p in args.packs for lk in p["looks"] if pack_armor(lk)]
         if armors:  # 2.13.34: on Armor Progression with the armors above, in order of protection
@@ -1886,36 +2508,54 @@ def main():
     last.update(uya=want_uya, uya_paints=sorted(args.uya_paints) if want_uya else last.get("uya_paints", []),
                 aph_skip=sorted(args.aph_skip))
     print("\nWorking...")
+    if UI:
+        UI.working()
     try:
         mod_found, target = run(args, picks, print)
+        settings["uya_pod"] = args.uya_pod_ok
         write_settings(target, settings)
         (target / CHOICES).write_text(json.dumps(last, indent=1), encoding="utf-8")
     except RuntimeError as e:
-        print("\n" + str(e))
-        if args.from_game:
-            print("Import Looks opens again the next time you start the game.")
-        input("\nPress Enter to close.")
+        close(str(e) + ("\nThe installer opens again the next time you start the game." if args.from_game else ""))
         return
     if preview and port:
         try:
             msf_preview.install(preview, port, print, remove=not want_preview)
         except Exception as e:  # its own; the looks are done
             print(f"{msf_preview.NAME}: not installed ({e})")
-    print("\nDone. Written to", target)
+    notes = ["Done. Written to " + str(target)]
     if not mod_found:
-        print("Move the imports folder into the Model Swap Framework mod's folder.")
+        notes.append("Move the imports folder into the Model Swap Framework mod's folder.")
     elif args.from_game:
-        print("\nNow RESTART YOUR GAME to use them: close it, start it again, then visit a Cosmetics Station"
-              " (beside the weapon vendors).")
+        notes.append("\nNow RESTART YOUR GAME to use them: close it, start it again, then visit a Cosmetics Station"
+                     " (beside the weapon vendors).")
     else:
-        print("\nStart your game (or restart it, if it's running) to use them at a Cosmetics Station"
-              " (beside the weapon vendors).")
+        notes.append("\nStart your game (or restart it, if it's running) to use them at a Cosmetics Station"
+                     " (beside the weapon vendors).")
     if missing:
-        print()
+        notes.append("")
     for game in missing:
-        print(f"Note: {game} not found, add files to directory and re-run Import Looks to import from this game.")
-    print("\nPleasure doin' business with ya.")
-    input("\nPress Enter to close.")
+        notes.append(f"Note: {game} not found. Give its path on the \"Games to Import\" page the next time you "
+                     "run the Model Swap Framework Installer.")
+    notes.append("\nPleasure doin' business with ya.")
+    if not UI:
+        print("\n" + "\n".join(notes))
+        input("\nPress Enter to close.")
+        return
+    if mod_found:  # 3.4.0: the same looks on a phone (Import Looks can't run there)
+        def android():
+            import msf_android
+            UI.working()
+            try:
+                msf_android.make(mod_found, Path(ap_folder) if ap_folder else Path.home() / "Downloads",
+                                 [Path.home() / "Downloads"], print)
+            except Exception as e:
+                print(f"\nNo Android copy: {e}")
+            UI.done("".join(UI.log[-6:]))
+        UI.extra = ("Make a copy for Android", android)
+        notes.append("\nPlaying on Android too? Make a copy for Android: one .zip with the mod and these looks, to "
+                     "install on your phone.")
+    UI.done("\n".join(notes))
 
 
 if __name__ == "__main__":

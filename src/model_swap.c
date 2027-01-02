@@ -5,7 +5,8 @@
  *     imports), free, then a protection owned, then a helmet owned; and the Omniwrench (wrench.h) and its
  *     damage at Ratchet's ship. Each save's choices are kept in the book of saves (by the save's clock).
  *     Looks, helmets and colours are classes Import Looks made (mod_files.h places their files; switched
- *     with no reload, Windows). Armor Progression, Wrench Cheat and class numbers: imports/settings.txt.
+ *     with no reload, Windows). Armor Progression, Wrench Cheat, class numbers and the Up Your Arsenal
+ *     Armor Vendor (pods.h: its pod in place of every station): imports/settings.txt.
  *   - Armor Progression: nine armor tiers, the game's four among five imported suits, each put on sale at
  *     every armor vendor as its planet is reached; bought, an imported suit is in Style and every tier's
  *     protection is in Protection (PROG below). Standard Progression keeps the game's four as they are;
@@ -34,6 +35,7 @@
 #endif
 #include "openrac/openrac_mod.h"
 #include "openrac/games/rac2.h"
+#include "../include/msf_cosmetics.h" /* 3.7.0: the Cosmetics Station service other mods use */
 #include "level_addrs.h"
 #include "mod_files.h"
 
@@ -44,8 +46,8 @@
 #endif
 static int g_limit_lifted; /* lift_look_limit: OpenRAC draws looks past 8 (on its own, or changed in memory) */
 
-OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "3.1.3")
-#define VERSION_LINE "Model Swap Framework 3.1.3 loaded"
+OPENRAC_MOD_DEFINE("rac2-model-swap-framework", "4.0.0")
+#define VERSION_LINE "Model Swap Framework 4.0.0 loaded"
 
 /* Each disc's addresses (picked at load by api->version). Fixed: the same in every level. */
 typedef struct {
@@ -264,7 +266,8 @@ static uint8_t g_colour[PROG_MAX]; /* Color: the variant chosen for each tier's 
 static int protect_now(void);
 static float taken_of(int v);
 static int g_carbonox_packed; /* 2.15.0: a Slim's Customs pack's figures on Carbonox (prog_build) */
-static int carbonox_ignores(int v, float* want);
+static int g_cx_on;            /* 3.4.0: Import Looks' Carbonox scaling (carbonox_scaling=1) */
+static int carbonox_ignores(int v, float* want, int32_t amount);
 static uint32_t vendor_text(int32_t id);
 static uint32_t stations_text(int32_t id);
 static uint32_t customs_text(int32_t id);
@@ -437,12 +440,13 @@ static uint32_t slot_text(int slot_id, const char* text, int* length) {
  * Armor Progression, Wrench Cheat and the class numbers are the install's, not a save's: they are in the mod's
  * folder, so deleting or updating the mod takes them away with it. */
 static int g_ship_ok;            /* this save has repaired the ship on Tabora (book) */
+static int g_pod_wanted;         /* 3.2.0: uya_pod=1, the Up Your Arsenal Armor Vendor (stations.h, pods.h) */
 static void prog_build(void);
 static void read_install_settings(void) {
     static char buf[512];
     int n = mf_read("imports/settings.txt", buf, sizeof buf - 1), i = 0;
     int rebalanced = 0; /* no settings yet: Standard, the game's own armors */
-    g_cheat_on = 0, g_slot_numbers = 0;
+    g_cheat_on = 0, g_slot_numbers = 0, g_pod_wanted = 0, g_cx_on = 0;
     if (n <= 0) n = 0;
     buf[n] = 0;
     while (i < n) {
@@ -454,6 +458,8 @@ static void read_install_settings(void) {
         if (same_start(line, "progression=")) rebalanced = on;
         else if (same_start(line, "wrench_cheat=")) g_cheat_on = on;
         else if (same_start(line, "class_numbers=")) g_slot_numbers = on;
+        else if (same_start(line, "uya_pod=")) g_pod_wanted = on;
+        else if (same_start(line, "carbonox_scaling=")) g_cx_on = on; /* 3.4.0 */
     }
     g_standard = !rebalanced;
     prog_build();
@@ -487,6 +493,11 @@ static uint32_t g_game_starts; /* games started or loaded: the clock seen anew (
  * three wrenches' models for the menu's picture (catalogue wrench|n|path). */
 static int g_wfinish, g_wbuff, g_wgold, g_wplat;
 static char g_wrench_glb[3][40];
+/* 3.5.0: Up Your Arsenal's lightsaber (saber.h): its three finishes' models (catalogue saber|f|path) and its blades, in
+ * the wrench's model units (saber_blades|base x y z|direction x y z|length, blade A then B) */
+static char g_saber_glb[3][40];
+static float g_saber_bl[2][7];
+static int g_saber_bl_ok;
 static int g_play_draw = -1, g_carry_draw = -1; /* the look drawn in play with the choices in play (-1 not yet) */
 static uint8_t g_carry[REC_BYTES];
 typedef struct {
@@ -744,7 +755,7 @@ static void take_damage(int32_t amount) {
         return;
     }
     want = taken_of(v = protect_now());
-    if (carbonox_ignores(v, &want)) return; /* the hit's points never taken */
+    if (carbonox_ignores(v, &want, amount)) return; /* the hit's points never taken */
     if (!g_damage_at) {
         g_damage_original(amount);
         return;
@@ -859,6 +870,7 @@ static int load_look_anywhere(int n) {
  * nohats|id                       (2.12.0) a skin whose head isn't his: no helmet over its head (kind o)
  * colour|id|n|name                its colour variant n (1-3; Import Looks' recolours of its textures)
  * ccombo|id|n|key|slot            variant n with that helmet (- the look as it is)
+ * swatch|id|n|RRGGBB|RRGGBB       (3.3.0) variant n's two main colours, for the Cosmetics Stations' version grid
  * class|n|key, file|path          the classes made, the files the levels take (linked from imports/)
  * layout|2                        (2.4.0) the levels' classes.json name the imports' meshes where they are
  *                                 (imports/), and only files marked file|path|level go in the levels'
@@ -884,6 +896,7 @@ typedef struct {
     char cname[MAX_COLOURS][16];   /* variant n's name */
     int cwhole[MAX_COLOURS];       /* variant n of the look as it is */
     int ccombo[MAX_COLOURS][MAX_HELMETS + 1]; /* variant n with each helmet */
+    uint32_t swatch[MAX_COLOURS][2]; /* 3.3.0: variant n's two main colours (0xRRGGBB), 0x1000000 set when known */
 } look_entry;
 static char g_helmet_keys[MAX_HELMETS][16], g_helmet_text[MAX_HELMETS][32];
 static int g_helmet_count;
@@ -916,6 +929,15 @@ static int num(const char* s) {
     int n = 0;
     while (*s >= '0' && *s <= '9') n = n * 10 + (*s++ - '0');
     return n;
+}
+static float fnum(const char* s) { /* "-12.3456" */
+    float v = 0.0f, k = 0.1f;
+    int neg = *s == '-';
+    if (neg) s++;
+    while (*s >= '0' && *s <= '9') v = v * 10.0f + (float)(*s++ - '0');
+    if (*s == '.')
+        for (s++; *s >= '0' && *s <= '9'; k *= 0.1f) v += k * (float)(*s++ - '0');
+    return neg ? -v : v;
 }
 static int same(const char* a, const char* b) {
     while (*a && *a == *b) a++, b++;
@@ -1034,6 +1056,17 @@ static int read_catalogue(void) {
                 copy_to(l->cname[k], sizeof l->cname[k], f[3]);
                 if (k + 1 > l->colours) l->colours = k + 1;
             }
+        } else if (c >= 5 && same(f[0], "swatch")) {
+            look_entry* l = look_id(f[1]);
+            int v = num(f[2]), n;
+            for (n = 0; l && v >= 0 && v < MAX_COLOURS && n < 2; n++) {
+                uint32_t x = 0;
+                const char* h = f[3 + n];
+                int d;
+                for (d = 0; d < 6 && h[d]; d++)
+                    x = x << 4 | (uint32_t)(h[d] <= '9' ? h[d] - '0' : (h[d] | 0x20) - 'a' + 10);
+                if (d == 6) l->swatch[v][n] = (x & 0xFFFFFFu) | 0x1000000u;
+            }
         } else if (c >= 5 && same(f[0], "ccombo")) {
             look_entry* l = look_id(f[1]);
             int v = num(f[2]);
@@ -1091,6 +1124,11 @@ static int read_catalogue(void) {
             g_flight_slot = k >= 9 && k < 2000 ? k : 0;
         } else if (c >= 3 && same(f[0], "wrench") && num(f[1]) < 3) {
             copy_to(g_wrench_glb[num(f[1])], sizeof g_wrench_glb[0], f[2]);
+        } else if (c >= 3 && same(f[0], "saber") && num(f[1]) < 3) {
+            copy_to(g_saber_glb[num(f[1])], sizeof g_saber_glb[0], f[2]);
+        } else if (c >= 15 && same(f[0], "saber_blades")) {
+            for (k = 0; k < 14; k++) g_saber_bl[k / 7][k % 7] = fnum(f[1 + k]);
+            g_saber_bl_ok = g_saber_bl[0][6] > 0.0f && g_saber_bl[1][6] > 0.0f;
         } else
             paint_line(f, c);
     }
@@ -1353,43 +1391,86 @@ static uint32_t helmet_moby(void) {
 
 static int challenge_count(void) { return (int16_t)rd16(A_CHALLENGE); }
 
-/* --- Carbonox's hidden protection (2.15.0; the user, 23 Dec 12:35) ----------------------------------------------
+/* --- Carbonox's hidden protection (2.15.0; the user, 23 Dec 12:35; 3.4.0: the Slim's Endgame chat's handoff, 1 Jan) ---
  * Rebalanced's own Carbonox (key 9, no pack over it) still shows 95% everywhere, but takes every hit as Infernox does
- * (the key 8 tier's figure); Standard's keeps its own 90% (2.15.1). From Challenge Mode 2 both ignore an enemy's hit
- * of 5 or less at base, 3 more each run after (23 at Challenge Mode 8), never more than 80 (2.15.1: Challenge Mode 27
- * on): no health taken, the hit's reaction kept (the caller's). The base is the game's
- * own damage, before any mod's difficulty: the hit Ratchet reads (Moby_GetHitMessage: +0x2C, +0x38 its sender), which
- * the hero's damage path makes the hit's points (FloatToInt) just after. A hit read this frame from another moby is an
- * enemy's; falls and lava aren't. Not in space combat, the Giant Clank levels or out of Ratchet's own mode (hero
- * +0x22B4: the game's armor counts only there). */
+ * (the key 8 tier's figure); Standard's keeps its own 90% (2.15.1).
+ * 3.4.0: its hit ignore is Import Looks' "Carbonox scaling" (carbonox_scaling=1; off unless chosen), from Challenge Mode
+ * 3: an enemy's hit of `most` points or less is never taken (no health lost, the hit's reaction kept: the caller's).
+ *  - With Slim's Endgame or NG++ raising the hits (their take_damage before this one: they load after MSF, the mod
+ *    loaded last running first), `most` is judged against the points that reach here: 34 + 56 x (CM - 3) / 5 (whole
+ *    numbers) for CM3 to CM7, 90 from CM8 on (the hits Slim's Endgame's Casual would make of the game's 19 to 30).
+ *  - Without them (or loaded before MSF, so their raise comes after this), the game's own hits: 19, 22, 24, 26, 28 for
+ *    CM3 to CM7, 30 from CM8 on (the hits Casual's cover is made of).
+ *  - Never in a run Slim's Endgame holds at the game's difficulty (its service rac2-slims-endgame/difficulty).
+ * An enemy's hit: one Ratchet read this frame (Moby_GetHitMessage) whose sender (+0x20) is another moby; falls and
+ * lava aren't. Not in space combat, the Giant Clank levels or out of Ratchet's own mode (hero +0x22B4: the game's armor
+ * counts only there). */
 static uint32_t g_hit_frame = 0xFFFFFFFFu; /* the frame Ratchet read an enemy's hit */
-static int32_t g_hit_base;                   /* its damage, as the game makes it the hit's points */
 static int g_cx_said = -1;                   /* the level the first ignored hit was logged in */
+static int g_cx_raised;                      /* Slim's Endgame or NG++ loaded after MSF: the hits here are raised */
+typedef struct se_difficulty {               /* Slim's Endgame 1.0.30's service rac2-slims-endgame/difficulty, v1 */
+    uint32_t size;
+    int (*vanilla_damage)(void); /* 1 while the loaded save's run is held at the game's difficulty */
+} se_difficulty;
+static const se_difficulty* g_se_difficulty;
 static openrac_rac2_Moby_GetHitMessage g_get_hit_original;
 static uint32_t get_hit(uint32_t moby, uint32_t mask, int32_t keep) {
     uint32_t hit = g_get_hit_original(moby, mask, keep), from;
-    float d;
-    if (hit && D && in_ram(hit) && moby == rd32(HERO_STATE + 0x2290u) && in_ram(from = rd32(hit + 0x38)) && from != moby &&
-        (d = rdf(hit + 0x2C)) > 0.0f && d < 100000.0f)
-        g_hit_frame = g_frame, g_hit_base = (int32_t)d;
+    if (hit && D && in_ram(hit) && moby == rd32(HERO_STATE + 0x2290u) && in_ram(from = rd32(hit + 0x20)) && from != moby)
+        g_hit_frame = g_frame;
     return hit;
 }
-#define CX_IGNORE_MAX 80 /* the most an ignored hit can be (the user, 23 Dec 14:42) */
-static int carbonox_ignores(int v, float* want) {
+/* The most points of an enemy's hit Carbonox ignores in Challenge Mode `cm`, 0 none. */
+static int carbonox_most(int cm, int raised) {
+    static const int GAME[5] = {19, 22, 24, 26, 28};
+    if (cm < 3) return 0;
+    if (cm >= 8) return raised ? 90 : 30;
+    return raised ? 34 + 56 * (cm - 3) / 5 : GAME[cm - 3];
+}
+static int carbonox_ignores(int v, float* want, int32_t amount) {
     int own = tier_of_key(9), infernox = tier_of_key(8), enemy = g_hit_frame == g_frame, cm, lv = g_level, most;
     g_hit_frame = 0xFFFFFFFFu; /* a hit's points are taken once: more damage this frame is something else's */
     if (g_carbonox_packed || own <= 0 || v != PROTECT_PROG + own) return 0;
     if (!g_standard && infernox > 0) *want = PROG[infernox].taken;
     cm = challenge_count();
-    if ((most = 5 + 3 * (cm - 2)) > CX_IGNORE_MAX) most = CX_IGNORE_MAX;
-    if (!enemy || cm < 2 || rd8(HERO_STATE + 0x22B4u) || lv == 5 || lv == 10 || lv == 15 || lv == 25 || lv == 22 ||
-        lv == 23 || g_hit_base > most)
+    most = g_cx_on ? carbonox_most(cm, g_cx_raised) : 0;
+    if (!enemy || !most || rd8(HERO_STATE + 0x22B4u) || lv == 5 || lv == 10 || lv == 15 || lv == 25 || lv == 22 ||
+        lv == 23 || amount > most || (g_se_difficulty && g_se_difficulty->vanilla_damage && g_se_difficulty->vanilla_damage()))
         return 0;
     if (g_cx_said != lv) {
         g_cx_said = lv;
-        logf_(OPENRAC_LOG_INFO, "Carbonox: an enemy's hit ignored (this run ignores hits of ", most, " or less)");
+        logf_(OPENRAC_LOG_INFO, "Carbonox: an enemy's hit ignored (this run ignores hits of ", most,
+              g_cx_raised ? " or less, as Slim's Endgame or NG++ raise them)" : " or less, the game's own)");
     }
     return 1;
+}
+/* After every mod has loaded: Slim's Endgame and NG++ (and whether they come after MSF), Slim's Endgame's service. */
+static void mods_loaded(void* user) {
+    openrac_mod_entry e;
+    int n = g_api->mod_count ? g_api->mod_count() : 0, i, self = -1, raise = 0, early = 0;
+    (void)user;
+    for (i = 0; i < n; i++) {
+        e.size = sizeof e;
+        if (g_api->mod_entry(i, &e) != OPENRAC_OK || !e.id) continue;
+        if (same(e.id, "rac2-model-swap-framework")) self = i;
+        else if (same(e.id, "rac2-slims-endgame") || same(e.id, "ng-plus-plus")) {
+            if (self < 0) early = 1; /* before MSF: its raise comes after MSF's take_damage */
+            else raise = 1;
+        }
+    }
+    g_cx_raised = raise && !early;
+    if (g_api->service_find) {
+        openrac_service found;
+        found.size = sizeof found;
+        if (g_api->service_find(g_mod, "rac2-slims-endgame/difficulty", 1, &found) == OPENRAC_OK && found.table &&
+            found.table_size >= sizeof(se_difficulty))
+            g_se_difficulty = (const se_difficulty*)found.table;
+    }
+    if (g_cx_on)
+        logf_(early ? OPENRAC_LOG_WARN : OPENRAC_LOG_INFO,
+              early ? "Carbonox scaling: Slim's Endgame or NG++ loads before MSF, so the game's own hits are judged (move MSF above them)"
+                    : g_cx_raised ? "Carbonox scaling: judged on Slim's Endgame's or NG++'s hits" : "Carbonox scaling: judged on the game's own hits",
+              -9999, g_se_difficulty ? " (Slim's Endgame's held runs left alone)" : "");
 }
 
 /* Puts tier p on sale (every armor vendor's); 1 when it wasn't. */
@@ -1505,18 +1586,24 @@ static int cursor_row(void) {
     return c;
 }
 
-/* An armor vendor opens: its list is the tiers for sale above the best owned, in order; the cursor and scroll as the game sets them (OpenVendorMenu). */
+static void mi_begin(void); /* 3.8.0: icons.h */
+static uint32_t look_icon_or(const look_entry* e, uint32_t fallback);
+/* An armor vendor opens: its list is the tiers for sale above the best owned, in order; the cursor and scroll as the game sets them (OpenVendorMenu).
+ * 3.8.0: an imported suit's row its own icon (icons.h). */
 static void vendor_list(void) {
     uint32_t v = vendor_at(), e;
     int old = (int32_t)rd32(v + V_COUNT), worn = owned(), best = prog_best();
     int p, n = 0, i, visible;
+    mi_begin();
     for (p = best + 1; p < PROG_COUNT && n < ROWS_MAX; p++) {
         /* an import's: the armor worn, kept; so too a game armor below the one worn (a pack's protection can put it
          * above), which the game's own purchase would take off him */
         int a = PROG[p].game >= worn ? PROG[p].game : worn;
+        const look_entry* l;
         if (!g_sale[p] || !prog_there(p)) continue;
         e = v + V_ENTRIES + 12u * (uint32_t)n;
-        wr32(e + 0, (uint32_t)(ROW_ICON + a));
+        l = PROG[p].game < 0 && PROG[p].id ? look_id(PROG[p].id) : 0;
+        wr32(e + 0, l ? look_icon_or(l, (uint32_t)(ROW_ICON + a)) : (uint32_t)(ROW_ICON + a));
         wr32(e + 4, (uint32_t)PROG[p].price);
         wr32(e + 8, (uint32_t)a);
         g_row_armor[n] = a;
@@ -1793,6 +1880,7 @@ static int look_bare(const look_entry* e) {
 static const uint32_t* const L_SPAWN[3] = {L_SPAWN_NTSC, L_SPAWN_NTSC2, L_SPAWN_PAL};
 static const uint32_t* const L_PLACE[3] = {L_PLACE_NTSC, L_PLACE_NTSC2, L_PLACE_PAL};
 static int g_scene_feet; /* logged in this scene: 1 removed, 2 made */
+static int g_scene_merged; /* 3.4.0: Ratchet drawn as the look with its helmet in one (scene_merge): the piece hidden */
 
 /* His helmet piece alone, made by the game if he has none (SpawnHeroItemMobies with armor 3, so it makes one, and his
  * foot slot reading taken, so it makes no foot pieces; his hand's and pack's are there already). 1 when he has one. */
@@ -1934,7 +2022,7 @@ static void keep_feet(void) {
 }
 
 static void keep_items(void) {
-    keep_helmet(g_helmet_hide);
+    keep_helmet(g_scene_merged ? 1 : g_helmet_hide); /* 3.4.0: in a scene drawn with the look, the piece hidden */
     keep_feet();
 }
 
@@ -1968,6 +2056,24 @@ static void rider_look(int mode) {
     }
 }
 
+/* 3.4.0 (the user, 1 Jan: Deadlocked helmets gone at scenes' ends and in them): in the game's scenes on a planet
+ * (cutscenes, game mode 2; loads, take-offs and landings, mode 6) Ratchet is drawn as the flight's class, the look worn
+ * with its helmet in one (flight.h, every level's classes.json lists it), and the helmet piece hidden: the helmet
+ * goes where his head goes, whatever the scene does with the piece. Only when this level read that class as it is now
+ * (written before the level loaded) and it holds the look and helmet worn; else the piece, as before. */
+static int g_play_fk = -1;    /* the helmet the look worn in play goes with on the flight's class (-1 none) */
+static int g_level_fgen = -1; /* the flight class's writing this level read, -1 none */
+static int scene_merge(void) {
+    int ok = g_flight_slot && g_flight_listed && g_play_fk >= 0 && g_play_draw > 0 && g_flight_draw == g_play_draw &&
+             g_flight_hk == g_play_fk && g_level_fgen == g_flight_gen && g_draw_ready && rd8(A_HERO_CHAR) == 0;
+    if (ok && (int32_t)rd32(A_LOOK) != g_flight_slot) {
+        wr32(A_LOOK, (uint32_t)g_flight_slot);
+        if (!g_scene_merged) logf_(OPENRAC_LOG_INFO, "scene: Ratchet drawn as look ", g_play_draw, " with its helmet");
+    }
+    g_scene_merged = ok;
+    return ok;
+}
+
 /* flight: the flight between planets (levels 95-98, the executable's program): a scene to the mod, whatever
  * the game's mode says. */
 static int g_flight_on, g_flight_seen; /* this flight's Ratchet drawn as the flight's class (flight.h); worked out */
@@ -1995,6 +2101,10 @@ static void keep_look_as(int flight) {
             return;
         }
         if (mode != 5) {
+            if (mode == 2 && g_level >= 0 && scene_merge()) {
+                keep_items();
+                return;
+            }
             keep_items();
             /* the game put a look of its own back (a new game: challenge mode's start): the one drawn in play */
             if (g_play_draw > 8 && look >= 0 && look <= 8 && g_draw_ready && level_has(6000 + g_play_draw)) {
@@ -2028,6 +2138,7 @@ static void keep_look_as(int flight) {
         logf_(OPENRAC_LOG_INFO, "wearing the look of armor ", want, "");
     }
     if (!scene) g_under = want;
+    g_scene_merged = 0;
     e = entry_of(want, g_style);
     c = colour_of(e);
     hm = g_helmet != 0xFF ? g_helmet : default_menu(e, c); /* none chosen: the look's own */
@@ -2064,7 +2175,7 @@ static void keep_look_as(int flight) {
     if (draw > 8 && !g_draw_ready) draw = want; /* the look limit stays: only the game's looks */
     if (draw > 8) worn_family(e, draw);
     keep_items();
-    g_play_draw = draw;
+    g_play_draw = draw, g_play_fk = fk;
     if (fk >= 0 && g_draw_ready) { /* the flight's class kept as the look worn with its helmet (flight.h) */
         int r = flight_prepare(draw, fk);
         if (flight && r >= 0) {
@@ -2125,11 +2236,17 @@ static void customs_pad(uint8_t* report, int play);
 static void customs_play(int press_sq);
 static void customs_preview_before(void);
 static void customs_preview_after(void);
+static int saber_wanted(void); /* 3.5.0: saber.h */
+static int saber_active(void);
+#include "hud_paint.h" /* 3.8.0: from ship_icons.h, for icons.h too */
 #include "stations.h"
 #include "customs.h"
 #include "aphelion.h"
 #include "showroom.h"
 #include "rewards.h"
+#include "saber.h" /* 3.5.0 */
+#include "scene_wrench.h" /* 3.9.0 */
+#include "cosmetics_service.h" /* 3.7.0 */
 
 /* --- the arena menu ------------------------------------------------------------------- */
 
@@ -2157,12 +2274,22 @@ static void arena_menu(int mode) {
     }
 }
 
+/* The overlay, in menus (the ship menu's wrench pictures) and in play (3.2.0: the pods' fades). */
+static void msf_overlay(void* user, const openrac_overlay* o) {
+    wrench_icon_draw(user, o);
+    pods_overlay(o);
+    pk_fit_overlay(o); /* 3.3.0: the picker's preview placed from the picture */
+    saber_overlay(o);  /* 3.5.0: the lightsaber's trails */
+}
+
 /* --- each frame -------------------------------------------------------------------------- */
 
 static void on_frame(void* user) {
     int level = level_now(), mode, i;
     (void)user;
     g_frame++;
+    mi_guard(level); /* 3.8.0: the pictures painted with the menus' icons back once the vendor is gone */
+    pk_guard(); /* 3.3.0: the picker's slot let go of when it isn't up */
     space_flames_after(); /* the tick's space flames done: the ship's moby as it was */
     space_torpedoes_tick(); /* the tick's new torpedoes (fired in the camera's update): from the Aphelion's wing guns */
     stations_beam_after(); /* the stations' beams drawn: their grow back */
@@ -2173,6 +2300,8 @@ static void on_frame(void* user) {
     aphelion_frame((int32_t)rd32(A_GAME_MODE)); /* the canopy, wings, cockpit, then the getting-in hold */
     showroom_frame();
     rewards_frame(level);
+    saber_frame(level);
+    scene_wrench_frame(level); /* 3.9.0: the scenes' wrench */
     if (level != g_level) {
         g_level = level;
         g_read_family = g_lean_family ? g_lean_family : (const look_entry*)1; /* as its classes.json was written */
@@ -2189,6 +2318,7 @@ static void on_frame(void* user) {
         g_vendor_look_wait = 0;
         g_recheck = 1;
         g_flight_on = 0, g_flight_seen = 0;
+        g_level_fgen = g_flight_listed ? g_flight_gen : -1; /* 3.4.0: the flight class this level reads */
         if (g_arena) {
             g_scale_at = find_scale(g_arena);
             if (!in_ram(g_scale_at)) {
@@ -2226,7 +2356,10 @@ static void on_frame(void* user) {
     mode = (int32_t)rd32(A_GAME_MODE);
     if (mode == 5) customs_vendor();
     if (mode == 6) { /* loading, and a landing's scene: the game makes its helmet again, kept as chosen */
-        if (rd8(A_HERO_CHAR) == 0) keep_items();
+        if (rd8(A_HERO_CHAR) == 0) {
+            scene_merge(); /* 3.4.0: the look with its helmet in one */
+            keep_items();
+        }
         return;
     }
     if (g_recheck && mode == 0) { /* a level or save loaded: its tiers */
@@ -2236,6 +2369,7 @@ static void on_frame(void* user) {
     }
     if (mode == 0 && rd8(A_HERO_CHAR) == 0 && vendor_tiers_waiting()) armor_vendor_reached();
 
+    if (mode == 5) pods_vendor_hide(); /* 3.2.2: the vendor the pod's menu makes by the camera, hidden */
     if (mode == 5 && stations_vendor_frame()) return; /* a Cosmetics Station or the ship's wrench menu */
     if (mode == 5) { /* a vendor is open */
         if (!g_vendor_done) {
@@ -2508,7 +2642,8 @@ static int classes_json(char* out, int max, int shack, const look_entry* family,
     int n = str_cat(out, 0, max, "{\"moby\": {");
     int k, first = 1;
     char d[8];
-    if (flight && g_flight_listed && g_flight_slot && g_imports_ready && g_layout >= 4 && g_root_json_len) {
+    (void)flight; /* 3.4.0: every level's (its scenes' Ratchet too, keep_look_as) */
+    if (g_flight_listed && g_flight_slot && g_imports_ready && g_layout >= 4 && g_root_json_len) {
         int c = 6000 + g_flight_slot; /* the flight's Ratchet: the look worn with its helmet (flight.h) */
         d[0] = (char)('0' + c / 1000), d[1] = (char)('0' + c / 100 % 10), d[2] = (char)('0' + c / 10 % 10);
         d[3] = (char)('0' + c % 10), d[4] = 0;
@@ -2659,6 +2794,32 @@ static void alt_install(void) {
 
 /* --- loading ----------------------------------------------------------------------------- */
 
+/* 3.6.0 (the user's): the first setting, Run Model Swap Framework Installer, a switch (the launcher has no button):
+ * on at the start, or flipped on while the game runs (on_settings, about a second later), it opens the installer and
+ * turns itself back off. */
+#if defined(__ANDROID__)
+#define PLATFORM_LOG_INSTALLER() ((void)0)
+#else
+#define PLATFORM_LOG_INSTALLER() WARN("the installer's launcher couldn't be placed at the top of the mod's folder")
+#endif
+static int run_installer_asked(void) {
+    if (!g_api->setting_bool || !g_api->setting_bool(g_mod, "run_installer")) return 0;
+    if (g_api->setting_set_bool) g_api->setting_set_bool(g_mod, "run_installer", 0);
+    return 1;
+}
+static void installer_open(const char* why) {
+#ifdef __ANDROID__
+    logf_(OPENRAC_LOG_WARN, "the installer runs on a computer, not here: ", -9999, why);
+#else
+    if (mf_open_installer(" --from-game")) logf_(OPENRAC_LOG_INFO, "the installer opened: ", -9999, why);
+    else logf_(OPENRAC_LOG_WARN, "the installer couldn't be opened: ", -9999, why);
+#endif
+}
+static void settings_changed(void* user) {
+    (void)user;
+    if (g_files_ok && run_installer_asked()) installer_open("asked for (Run Model Swap Framework Installer)");
+}
+
 OPENRAC_MOD_EXPORT int openrac_mod_load(const openrac_api* api, openrac_mod* mod) {
     g_api = api;
     g_mod = mod;
@@ -2692,6 +2853,8 @@ OPENRAC_MOD_EXPORT int openrac_mod_load(const openrac_api* api, openrac_mod* mod
         api->fail(mod, "a hook point it needs is missing (update OpenRAC)");
         return 1;
     }
+    g_pk_hooked = OPENRAC_RAC2_HOOK(api, mod, Menu_Extras, menu_extras, &g_extras_original) == OPENRAC_HOOK_OK;
+    if (!g_pk_hooked) WARN("no Menu_Extras hook point: the Cosmetics Stations show the vendor's own screen");
     {
         static const char* const NAMED[3] = {"func_00288FB8", "func_002899F8", "func_002898E8"};
         g_text_named = (openrac_rac2_Text_ById)api->function("Text_ById");
@@ -2702,12 +2865,14 @@ OPENRAC_MOD_EXPORT int openrac_mod_load(const openrac_api* api, openrac_mod* mod
     api->log(mod, OPENRAC_LOG_INFO, D->name);
     api->on_frame(mod, on_frame, 0);
     api->on_pad(mod, pad, 0);
-    if (api->on_overlay_phases(mod, wrench_icon_draw, 0, OPENRAC_OVERLAY_MENU) != OPENRAC_HOOK_OK)
-        WARN("no overlay in menus: the ship menu shows no wrench pictures");
+    if (api->on_mods_loaded) api->on_mods_loaded(mod, mods_loaded, 0); /* 3.4.0: Carbonox scaling's partners */
+    if (api->on_overlay_phases(mod, msf_overlay, 0, OPENRAC_OVERLAY_MENU | OPENRAC_OVERLAY_PLAYING) != OPENRAC_HOOK_OK)
+        WARN("no overlay: the ship menu shows no wrench pictures, the pods' camera path no fades");
     lift_look_limit();
     g_files_ok = mf_init();
     g_root_json_len = g_files_ok ? mf_root_json(g_root_json, sizeof g_root_json) : 0;
     read_install_settings();
+    pods_init(g_pod_wanted && g_files_ok);
     book_init();
     state_from(0);
     if (!g_files_ok) {
@@ -2716,7 +2881,7 @@ OPENRAC_MOD_EXPORT int openrac_mod_load(const openrac_api* api, openrac_mod* mod
         api->log(mod, OPENRAC_LOG_INFO, PLATFORM_NAME ": the mod's folder found");
         alt_install();
         if (g_layout == 3)
-            WARN("imports made by MSF 2.5.0: run Import Looks again for the helmets (only the Commando Helmet and the "
+            WARN("imports made by MSF 2.5.0: run the Model Swap Framework Installer again for the helmets (only the Commando Helmet and the "
                  "looks' own until then)");
         else if (g_layout >= 4 && g_helmet_count)
             api->log(mod, apart_ready() ? OPENRAC_LOG_INFO : OPENRAC_LOG_WARN,
@@ -2724,22 +2889,29 @@ OPENRAC_MOD_EXPORT int openrac_mod_load(const openrac_api* api, openrac_mod* mod
                                    : "helmets need OpenRAC's hero update hook: only the Commando Helmet and the "
                                      "looks' own");
         customs_load();
-        /* Import Looks runs OpenRAC's own Python: the OpenRAC folder running this game is noted for it. */
-        mf_note_openrac("assets/Import Looks/openrac-path.txt");
-        /* No imports yet: Import Looks opens on its own (assets/Import Looks: the assets folder is what a
-         * release carries besides the library); its last words ask the player to restart the game. */
-        if (!mf_exists("imports/catalogue.txt") &&
-#ifdef _WIN32
-            mf_open_tool("assets/Import Looks", "assets/Import Looks/Import Looks.bat", " --from-game"))
-#else
-            mf_open_tool("assets/Import Looks", "assets/Import Looks/Import Looks.sh", " --from-game"))
-#endif
-            api->log(mod, OPENRAC_LOG_INFO, "no imports yet: Import Looks opened");
+        icons_read(); /* 3.8.0 */
+        /* The installer runs OpenRAC's own Python: the OpenRAC folder running this game is noted for it. */
+        mf_note_openrac(MF_TOOL_DIR "/openrac-path.txt");
+        /* 3.6.0: its launchers at the top of the mod's folder (a release carries only the manifest, the library, the
+         * assets and README/LICENSE: they are placed from assets/Installer) */
+        if (!mf_place_installer()) PLATFORM_LOG_INSTALLER();
+        /* No imports yet, or the player asked for it (Run Model Swap Framework Installer, the first setting): the
+         * installer opens on its own; its last words ask the player to restart the game. */
+        {
+            int asked = run_installer_asked(); /* turned back off in any case */
+            if (asked || !mf_exists("imports/catalogue.txt"))
+                installer_open(asked ? "asked for (Run Model Swap Framework Installer)" : "no imports yet");
+        }
     }
+    if (api->on_settings) api->on_settings(mod, settings_changed, 0); /* 3.6.0: the switch flipped while the game runs */
+    /* 3.7.0 (the user's): the Cosmetics Station service, for mods that draw the picker themselves (include/msf_cosmetics.h) */
+    if (api->service_provide && api->service_provide(mod, MSF_COSMETICS_SERVICE, MSF_COSMETICS_VERSION, &g_svc, sizeof g_svc) != OPENRAC_OK)
+        g_api->log(mod, OPENRAC_LOG_WARN, "the Cosmetics Station service couldn't be offered");
     return 0;
 }
 
 OPENRAC_MOD_EXPORT void openrac_mod_unload(void) {
+    if (g_api && g_pk_swap_t) pk_art_swap(0); /* the vendor's own pictures back (3.4.2) */
 }
 
 /* Only for a build without the C runtime (clang -ffreestanding, lld-link /noentry /nodefaultlib);

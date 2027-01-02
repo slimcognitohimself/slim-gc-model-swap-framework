@@ -8,7 +8,8 @@
 
 static int g_flight_slot;                    /* flight|n: its class less 6000, 0 none */
 static int g_flight_draw = -1, g_flight_hk = -1; /* what flight.gltf holds now */
-static int g_flight_listed;                  /* the flight levels' classes.json name it */
+static int g_flight_listed;                  /* the flight levels' classes.json name it (3.4.0: every level's) */
+static int g_flight_gen;                     /* 3.4.0: counts its writings (a level reads the one written before it) */
 
 #define FLIGHT_FILE "imports/mobys/flight.gltf"
 
@@ -265,7 +266,7 @@ static int flight_write(int draw, int hk) {
     o = fl_put(g_fl_out, o, "}\n", 2);
     if (o >= (int)sizeof g_fl_out - 2) return 0;
     if (!mf_write(FLIGHT_FILE, g_fl_out, (size_t)o)) return 0;
-    g_flight_draw = draw, g_flight_hk = hk;
+    g_flight_draw = draw, g_flight_hk = hk, g_flight_gen++;
     return 1;
 }
 
@@ -304,7 +305,7 @@ static int flight_prepare(int draw, int hk) {
     logf_(OPENRAC_LOG_INFO, "flight: look ", draw, " with its helmet written for the flight between planets");
     if (!g_flight_listed) {
         g_flight_listed = 1;
-        if (write_classes(1)) WARN("classes.json: a level's could not be written");
+        if (write_classes(0)) WARN("classes.json: a level's could not be written"); /* 3.4.0: every level's */
     }
     return 1;
 }

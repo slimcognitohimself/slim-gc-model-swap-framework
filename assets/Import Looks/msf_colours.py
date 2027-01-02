@@ -71,7 +71,19 @@ FACE = {
     "uya": [(0, 3.6, 7.4, 7.6), (4, 0, 7.4, 3.6), (0, 0, 1, 3.6), (7.4, 5.2, 8.7, 7.3), (10.4, 0, 16, 7.3),
             (6.4, 4.1, 7.35, 4.9)],
 }
-FACE_OF = {"gc1": "gc", "gc2": "gc", "gc3": "gc", "uya0": "uya", "uya1": "uya", "uya2": "uya", "uya3": "uya"}
+FACE_OF = {"gc1": "gc", "gc2": "gc", "gc3": "gc", "uya0": "gc", "uya1": "uya", "uya2": "uya", "uya3": "uya"}
+# 3.9.1: his nose, mouth (its tongue), teeth and eyes, which keep every colour they have (none of them is his fur's, so
+# FACE's fur-only rule let a recolour take them: Electrosteel Violet's purple nose and tongue). The Alpha Combat Suit's
+# texture is laid out as Going Commando's (its fur too), but for its eye's white.
+PARTS = {
+    "gc": [(6.3, 4.0, 7.35, 5.0), (9.9, 6.5, 11.5, 8.3), (10.5, 8.35, 12.15, 9.85), (8.45, 13.7, 12.25, 15.15),
+           (12.2, 13.7, 16, 16)],
+    "uya0": [(6.3, 4.0, 7.35, 5.0), (9.9, 6.5, 11.5, 8.3), (5.0, 12.3, 6.7, 13.9), (8.45, 13.7, 12.35, 15.15),
+             (12.3, 13.65, 16, 16)],
+    "uya": [(6.3, 4.0, 7.35, 5.0), (7.2, 5.4, 8.9, 7.1), (12.5, 5.4, 14.3, 6.9), (7.2, 2.25, 11.2, 4.7),
+            (7.2, 0, 11.2, 2.3), (3.95, 7.55, 7.0, 8.0)],  # ... and the fur under his chin, past FACE's
+}
+PARTS_OF = {"gc1": "gc", "gc2": "gc", "gc3": "gc", "uya0": "uya0", "uya1": "uya", "uya2": "uya", "uya3": "uya"}
 
 
 def dark_strips(img, disc):
@@ -300,9 +312,10 @@ def read_fixes(path):
     return out
 
 
-def fixed(png, img, fix):
+def fixed(png, img, fix, keep=None):
     """The fixed texture's PNG for `img` (this tool's, `png` its bytes), or None when it isn't the one
-    the fix was made on (another disc's texture)."""
+    the fix was made on (another disc's texture). `keep` (3.9.1): (the disc's texture, a mask) whose pixels take
+    the disc's colours again after the fix."""
     crc, w, h, diff = fix
     if zlib.crc32(png) != crc or (img.w, img.h) != (w, h):
         return None
@@ -310,14 +323,19 @@ def fixed(png, img, fix):
     diff = zlib.decompress(diff)
     if len(diff) != len(base):
         return None
-    new = (int.from_bytes(base, "big") ^ int.from_bytes(diff, "big")).to_bytes(len(base), "big")
-    return rgba_png(w, h, new)
+    new = bytearray((int.from_bytes(base, "big") ^ int.from_bytes(diff, "big")).to_bytes(len(base), "big"))
+    if keep:
+        disc, mask = keep
+        for k, i in enumerate(disc.pixels):
+            if mask[k]:
+                new[4 * k:4 * k + 4] = bytes(disc.palette[i]) + bytes([disc.alpha[i]])
+    return rgba_png(w, h, bytes(new))
 
 
-def face_mask(w, h, family):
-    """1 for the pixels of Ratchet's face, fur and eyes on a main texture of that family."""
+def face_mask(w, h, family, boxes=None):
+    """1 for the pixels of Ratchet's face, fur and eyes on a main texture of that family (or in `boxes`)."""
     m = bytearray(w * h)
-    for x0, y0, x1, y1 in FACE[family]:
+    for x0, y0, x1, y1 in boxes or FACE[family]:
         for y in range(int(y0 * h / 16), min(h, int(math.ceil(y1 * h / 16)))):
             for x in range(int(x0 * w / 16), min(w, int(math.ceil(x1 * w / 16)))):
                 m[y * w + x] = 1
@@ -370,4 +388,49 @@ def variant(img, rules, protect=None):
         for k, i in enumerate(img.pixels):
             if i in split and not protect[k]:
                 out.pixels[k] = split[i]
+    return out
+
+
+def with_parts(img, disc, mask):
+    """3.9.1: `img` (a variant of `disc`) with the pixels in `mask` in the disc's colours again (his nose, mouth, teeth
+    and eyes), still paletted: its colours are the variant's and the disc's there; past 256 the two nearest (of one
+    alpha) become the more used, until 256 are left (a few, a few levels apart)."""
+    px = [(tuple(disc.palette[disc.pixels[k]]), disc.alpha[disc.pixels[k]]) if mask[k] else (tuple(img.palette[i]), img.alpha[i])
+          for k, i in enumerate(img.pixels)]
+    count = {}
+    for c in px:
+        count[c] = count.get(c, 0) + 1
+    into = {c: c for c in count}
+    live = len(count)
+    if live > 256:
+        cs = list(count)
+        pairs = sorted((sum((x - y) ** 2 for x, y in zip(cs[a][0], cs[b][0])), a, b)
+                       for a in range(len(cs)) for b in range(a + 1, len(cs)) if cs[a][1] == cs[b][1])
+        for _, a, b in pairs:
+            ca, cb = cs[a], cs[b]
+            if into[ca] != ca or into[cb] != cb:
+                continue
+            keep, lose = (ca, cb) if count[ca] >= count[cb] else (cb, ca)
+            into[lose] = keep
+            live -= 1
+            if live <= 256:
+                break
+    out = Paletted.__new__(Paletted)
+    out.w, out.h, out.extra = img.w, img.h, list(img.extra)
+    index, out.palette, out.alpha = {}, [], []
+    for c in count:
+        c = into[c]
+        while into[c] != c:
+            c = into[c]
+        if c not in index:
+            index[c] = len(out.palette)
+            out.palette.append(c[0])
+            out.alpha.append(c[1])
+    def root(c):
+        while into[c] != c:
+            c = into[c]
+        return c
+    out.pixels = bytearray(index[root(c)] for c in px)
+    if len(out.palette) > 256:
+        raise ValueError("more than 256 colours")
     return out

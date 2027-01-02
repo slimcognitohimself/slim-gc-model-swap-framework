@@ -2489,6 +2489,44 @@ def drawn(pic, palette, alpha, bd, paint, hi, art=None, pixels=None):
     return mc.colour_png(w * f, h * f, planes, see)
 
 
+def preview(port, tod, out):
+    """3.9.2: the Aphelion in her own colours with her wings open, for the installer's page before any import (the
+    import's own steps for her Original Colors, build()'s): out/mobys/aphelion_open.glb (its buffer ship_aphelion.bin
+    beside it) and its pictures in out/textures. tod: find_tod's. Its path, or None without the hull."""
+    hull = next((lv / "mobys" / "moby_3412.glb" for lv in sorted(port.parent.glob("level_*"))
+                 if (lv / "mobys" / "moby_3412.glb").is_file()), None)
+    if hull is None or not tod:
+        return None
+    try:
+        scale = json.loads((hull.parent.parent / "manifest.json").read_text(encoding="utf-8"))["classes"]["moby"]["3412"]["scale"]
+    except (OSError, ValueError, KeyError):
+        scale = 0.3333333432674408
+    ship = next(s for s in SHIPS if s["key"] == "aphelion")
+    prims, textures, _ = tod_ship(tod, ship)
+    yoke_forward(prims, ship, float(scale))
+    tv = tv_screen(prims, port, float(scale))
+    if tv:
+        textures["tv"] = tv
+    b, out_prims, inv, nodes, out_open, _, _ = write_bin(prims, ship, hull_skeleton(hull.read_bytes()),
+                                                         wings_open(prims, ship))
+    (out / "mobys").mkdir(parents=True, exist_ok=True)
+    (out / "textures").mkdir(exist_ok=True)
+    bin_name = f"ship_{ship['key']}.bin"
+    (out / "mobys" / bin_name).write_bytes(bytes(b.data))
+    for t, img in textures.items():
+        path = out / "textures" / f"ship_{ship['key']}_o_{t}.png"
+        if t == "t4c1e0":
+            path.write_bytes(bordered_glyphs(img))
+        elif getattr(img, "rgba", None):
+            path.write_bytes(mc.colour_png(img.w, img.h, [img.rgba[k::4] for k in range(3)], img.rgba[3::4]))
+        else:
+            Png(img).write(path, img.palette, img.alpha)
+    path = out / "mobys" / "aphelion_open.glb"
+    path.write_bytes(model_doc(ship, b, out_open or out_prims, inv, nodes, bin_name,
+                               lambda t: f"ship_{ship['key']}_o_{t}.png"))
+    return path
+
+
 def build(port, out, cat, avoid, pool, msf_paints, tod_folder, log, silver=None, skip=(), names=None, own_layers=None,
           keys=None):
     """Every ship whose source is found: its files and catalogue lines (ship|code|key|price|name,

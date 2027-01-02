@@ -82,7 +82,7 @@ static void rewards_frame(int level) {
         rewards_read();
     }
     wrench_set_buff(buff_worn() == 2 ? 4 : buff_worn() == 1 ? 2 : 1);
-    f = finish_worn();
+    f = saber_active() ? 0 : finish_worn(); /* 3.5.0: the lightsaber's model is made in its finish */
     ps.size = sizeof ps;
     if (level < 0 || g_api->play_status(&ps) != OPENRAC_HOOK_OK || (f == g_rw_finish && ps.loads == g_rw_loads)) return;
     if (g_api->moby_material_class(g_mod, WRENCH_CLASS, OPENRAC_MODEL_WORLD, f ? reward_material(f) : OPENRAC_MOBY_MATERIAL_NONE,

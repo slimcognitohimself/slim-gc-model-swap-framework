@@ -11,8 +11,12 @@ __pycache__/
 openrac-path.txt
 uya-iso.txt
 dl-iso.txt
+tod-path.txt
+preview-iso.txt
 Model Swap Imports/
 
 # Written on the player's computer by the mod
 /saves.bin
 msf-folder.txt
+# Placed by the mod at the top of its folder (3.6.0), from assets/Installer
+/Model Swap Framework Installer.*

@@ -53,6 +53,9 @@ static uint32_t g_dmg_keep[MAX_CHAIN][2];
 static int g_dmg_row_written = -1;  /* the row holding another version's damage now */
 static uint32_t g_dmg_wrote[2];     /* the two words written there */
 static int g_buff = 1;              /* 2.12.0: the damage times this (Gold 2, Platinum 4: wrench_set_buff) */
+static int g_saber[2];              /* 3.5.0: Up Your Arsenal's lightsaber drawn over the Omniwrench held (saber.h; 3.8.0: any
+                                     * of the three, the wrench menu's replacer 1): [0] a normal game, [1] challenge mode;
+                                     * kept in the book as bit 7 of the highest wrench's bytes (bits 2-6 free for more) */
 
 #define RESTORE_WAIT 10   /* frames in play before putting the pick back */
 #define RESTORE_TRIES 300 /* then watched for this many frames in play (5 s) */
@@ -101,8 +104,8 @@ static int current_pos(void) {
 static uint8_t pick_byte(int v) { return (uint8_t)(v >= 0 ? v : 0xFF); }
 
 static void wrench_save_bytes(uint8_t out[WRENCH_SAVE_BYTES]) {
-    out[0] = (uint8_t)g_highest[0];
-    out[1] = (uint8_t)g_highest[1];
+    out[0] = (uint8_t)(g_highest[0] | (g_saber[0] ? 0x80 : 0));
+    out[1] = (uint8_t)(g_highest[1] | (g_saber[1] ? 0x80 : 0));
     out[2] = pick_byte(g_chosen[1]);
     out[3] = pick_byte(g_chosen[0]);
     out[4] = pick_byte(g_damage);
@@ -115,9 +118,11 @@ static void wrench_load_bytes(const uint8_t* in) { /* in: a record's, 0 none */
     g_restored_level = -2;
     g_damage = -1;
     g_damage_pending = -2;
+    g_saber[0] = g_saber[1] = 0;
     if (in) {
-        g_highest[0] = in[0] <= 2 ? in[0] : 2;
-        g_highest[1] = in[1] <= 2 ? in[1] : 2;
+        g_highest[0] = (in[0] & 0x7F) <= 2 ? in[0] & 0x7F : 2;
+        g_highest[1] = (in[1] & 0x7F) <= 2 ? in[1] & 0x7F : 2;
+        g_saber[0] = in[0] >> 7, g_saber[1] = in[1] >> 7;
         if (in[2] <= 2) g_chosen[1] = in[2];
         if (in[3] <= 2) g_chosen[0] = in[3];
         if (in[4] <= 2) g_damage = in[4];

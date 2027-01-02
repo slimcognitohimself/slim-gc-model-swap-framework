@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@TITLE@</title>
+<style>
+  :root { --navy: #002d44; --deep: #001724; --blue: #70c0f0; --dim: #3f6f8c; --text: #e8f2f8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: radial-gradient(ellipse at 50% 30%, #0b3550 0%, #04121c 70%); color: var(--text);
+    font: 16px/1.5 "Segoe UI", "Noto Sans", "Helvetica Neue", Arial, sans-serif; }
+  body { display: flex; align-items: center; justify-content: center; padding: 18px; overflow: hidden; }
+  .panel { position: relative; width: min(980px, 100%); height: min(720px, 100%); display: flex; flex-direction: column;
+    background: rgba(0, 45, 68, .72); border: 2px solid var(--blue); clip-path: polygon(22px 0, calc(100% - 22px) 0, 100% 22px,
+    100% calc(100% - 22px), calc(100% - 22px) 100%, 22px 100%, 0 calc(100% - 22px), 0 22px);
+    box-shadow: inset 0 0 0 5px rgba(0, 23, 36, .8), inset 0 0 0 7px rgba(112, 192, 240, .35); }
+  header { display: flex; align-items: center; gap: 14px; padding: 18px 30px 10px; border-bottom: 2px solid rgba(112, 192, 240, .4); }
+  header h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: .5px; flex: 1; color: #fff; }
+  header .step { color: var(--blue); font-size: 14px; }
+  #music { background: none; border: 1px solid var(--dim); color: var(--blue); border-radius: 4px; padding: 3px 9px; cursor: pointer; font-size: 15px; }
+  #music.off { opacity: .45; }
+  main { flex: 1; overflow: auto; padding: 18px 30px; scroll-behavior: smooth; }
+  main .text { white-space: pre-wrap; font-family: "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; font-size: 13.5px;
+    line-height: 1.45; color: #cfe4f2; margin: 0 0 16px; overflow-x: auto; }
+  main .question { font-size: 19px; color: #fff; margin: 6px 0 14px; }
+  .options { display: flex; gap: 14px; flex-wrap: wrap; }
+  .option { flex: 1 1 200px; padding: 16px 18px; background: rgba(0, 23, 36, .7); border: 2px solid var(--dim); cursor: pointer;
+    font-size: 18px; text-align: center; clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+    transition: border-color .12s, background .12s; user-select: none; }
+  .option.on, .row.on .box { border-color: #fff; background: rgba(112, 192, 240, .22); }
+  .option:focus, .row:focus { outline: 2px solid #fff; outline-offset: 2px; }
+  .list { display: flex; flex-direction: column; gap: 4px; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 7px 10px; cursor: pointer; user-select: none; border-radius: 2px; }
+  .row:hover { background: rgba(112, 192, 240, .1); }
+  .row .box { width: 22px; height: 22px; border: 2px solid var(--dim); flex: none; display: grid; place-items: center; }
+  .row.on .box::after { content: ""; width: 10px; height: 10px; background: var(--blue); }
+  .tools { margin: 10px 0 4px; display: flex; gap: 10px; }
+  .small { background: none; color: var(--blue); border: 1px solid var(--dim); padding: 4px 12px; cursor: pointer; font-size: 14px; }
+  input[type=text] { width: 100%; padding: 10px 12px; font-size: 16px; color: #fff; background: rgba(0, 23, 36, .8); border: 2px solid var(--dim); }
+  .log { white-space: pre-wrap; font-family: "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; font-size: 13px; color: #cfe4f2; }
+  .busy { height: 4px; background: linear-gradient(90deg, transparent, var(--blue), transparent); background-size: 40% 100%;
+    background-repeat: no-repeat; animation: busy 1.4s linear infinite; margin-bottom: 12px; }
+  @keyframes busy { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+  footer { display: flex; gap: 14px; align-items: center; padding: 12px 30px 20px; border-top: 2px solid rgba(112, 192, 240, .4); }
+  footer .hint { flex: 1; color: var(--dim); font-size: 13px; }
+  .btn { min-width: 130px; padding: 11px 22px; font-size: 17px; color: #fff; background: rgba(0, 23, 36, .85); border: 2px solid var(--blue); cursor: pointer;
+    clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); }
+  .btn:disabled { opacity: .35; cursor: default; }
+  .btn.go { background: rgba(112, 192, 240, .28); }
+  /* 3.6.0: the games' path boxes (as the Tale of Two Wastelands installer's), and the previews beside a list */
+  .src { margin: 0 0 18px; }
+  .src h3 { margin: 0 0 2px; font-size: 18px; color: var(--blue); font-weight: 600; }
+  .src .about { color: #cfe4f2; font-size: 14px; margin: 0 0 6px; }
+  .src .line { display: flex; gap: 10px; align-items: center; }
+  .src input[type=text] { flex: 1; border-width: 3px; }
+  .src input.ok { border-color: #3fd26a; } .src input.bad { border-color: #f05050; } .src input.empty { border-color: var(--dim); }
+  .src .note { font-size: 13px; margin-top: 3px; min-height: 18px; } .src .note.ok { color: #7fe39a; } .src .note.bad { color: #ff8a8a; }
+  .src .note.empty { color: var(--dim); }
+  .split { display: flex; gap: 18px; align-items: flex-start; }
+  .split > .list, .split > .options { flex: 1; min-width: 0; }
+  .pv { flex: 0 0 300px; height: 380px; position: sticky; top: 0; background: rgba(0, 23, 36, .75); border: 2px solid var(--dim);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .pv canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+  .pv .ph { color: var(--dim); text-align: center; font-size: 14px; padding: 14px; }
+  .pv .ph img { width: 96px; height: 96px; opacity: .55; display: block; margin: 0 auto 10px; }
+  .pv .cap { position: absolute; bottom: 6px; left: 0; right: 0; padding: 0 10px; text-align: center; font-size: 13px; color: var(--blue); pointer-events: none; }
+  @media (max-width: 760px) { .split { flex-direction: column-reverse; } .pv { flex: none; width: 100%; height: 260px; position: relative; } }
+  /* 3.9.1: Browse, a folder list in the page (the system's window didn't open for everyone) */
+  .fb { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: #001724; padding: 22px 30px; }
+  .fb h2 { margin: 0 0 6px; font-size: 19px; color: #fff; font-weight: 600; }
+  .fb .at { font-family: "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; font-size: 13px; color: var(--blue); word-break: break-all; margin-bottom: 8px; }
+  .fb .roots { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .fb .items { flex: 1; overflow: auto; border: 2px solid var(--dim); padding: 4px; }
+  .fb .it { padding: 6px 10px; cursor: pointer; user-select: none; }
+  .fb .it:hover, .fb .it:focus { background: rgba(112, 192, 240, .18); outline: none; }
+  .fb .it.file { color: #7fe39a; }
+  .fb .acts { display: flex; gap: 12px; justify-content: flex-end; margin-top: 12px; }
+  .fade { animation: in .22s ease-out; }
+  @keyframes in { from { opacity: 0; transform: translateX(var(--from, 30px)); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<div class="panel">
+  <header><h1 id="title">Model Swap Framework</h1><span class="step" id="step"></span>
+    <button id="music" title="Music (the Ship Shack's, from your own disc)">&#9835;</button></header>
+  <main id="main"><div class="busy"></div></main>
+  <footer><span class="hint" id="hint">Arrow keys, a swipe or a controller move between pages.</span>
+    <button class="btn" id="back">Back</button><button class="btn go" id="next">Next</button></footer>
+</div>
+<script>
+"use strict";
+const KEY = "@KEY@";
+const $ = (id) => document.getElementById(id);
+let page = null, logAt = 0, choice = null, ticked = new Set(), sending = false, dir = 1;
+
+async function call(path, body) {
+  const r = await fetch(path, body === undefined ? { headers: { "X-Key": KEY } } :
+    { method: "POST", headers: { "X-Key": KEY, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return r.ok ? r.json() : null;
+}
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+
+/* 3.9.1: Browse: the folders (and, for a disc image, its .iso files) listed by the tool (/ls); resolves to the path
+   picked, or "" (Cancel, Escape). Keys, a controller and touch work as on the pages. */
+let browsing = null;
+function pick(kind, title, start) {
+  return new Promise((done) => {
+    const box = el("div", "fb"), at = el("div", "at"), roots = el("div", "roots"), items = el("div", "items"), acts = el("div", "acts");
+    const choose = el("button", "btn go", "Use this folder"), cancel = el("button", "btn", "Cancel");
+    let here = "";
+    const finish = (v) => { box.remove(); browsing = null; done(v); };
+    const go = async (path) => {
+      const r = await call("/ls", { path, kind });
+      if (!r) return;
+      here = r.path; at.textContent = r.path;
+      roots.innerHTML = ""; items.innerHTML = "";
+      for (const root of r.roots) { const b = el("button", "small", root); b.onclick = () => go(root); roots.appendChild(b); }
+      const row = (text, cls, act) => { const d = el("div", "it" + (cls ? " " + cls : ""), text); d.tabIndex = 0; d.onclick = act; d.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); act(); } }; items.appendChild(d); };
+      if (r.up) row("\u2191  Up one folder", "", () => go(r.up));
+      for (const d of r.dirs) row("\uD83D\uDCC1  " + d, "", () => go(r.path.replace(/[\\/]+$/, "") + (r.path.includes("\\") ? "\\" : "/") + d));
+      for (const f of r.files) row("\uD83D\uDCBF  " + f, "file", () => finish(r.path.replace(/[\\/]+$/, "") + (r.path.includes("\\") ? "\\" : "/") + f));
+      if (!r.dirs.length && !r.files.length) items.appendChild(el("div", "it", kind === "file" ? "No folders or disc images here." : "No folders here."));
+      const first = items.querySelector(".it[tabindex]"); if (first) first.focus({ preventScroll: true });
+    };
+    choose.onclick = () => finish(here);
+    cancel.onclick = () => finish("");
+    if (kind === "file") choose.style.display = "none";
+    acts.append(cancel, choose);
+    box.append(el("h2", "", title || (kind === "file" ? "Choose its disc image (.iso)" : "Choose a folder")), at, roots, items, acts);
+    document.querySelector(".panel").appendChild(box);
+    browsing = { cancel: () => finish(""), box };
+    go(start || "");
+  });
+}
+
+function show(p) {
+  const main = $("main");
+  main.innerHTML = "";
+  main.style.setProperty("--from", (dir * 30) + "px");
+  main.classList.remove("fade"); void main.offsetWidth; main.classList.add("fade");
+  $("title").textContent = p.title || "Model Swap Framework";
+  $("step").textContent = p.step && p.state === "questions" ? "Page " + p.step : "";
+  if (p.text) main.appendChild(el("pre", "text", p.text));
+  const next = $("next"), back = $("back");
+  back.style.visibility = p.state === "questions" && p.can_back ? "visible" : "hidden";
+  next.disabled = false; back.disabled = false;
+  next.textContent = "Next";
+  if (p.kind === "yes_no") {
+    main.appendChild(el("div", "question", p.question));
+    const opts = el("div", "options");
+    choice = p.default;
+    const pv = p.previews ? previewPane() : null;
+    const names = p.labels ? [[p.labels[0] + " (Default)", true], [p.labels[1], false]] : [["Yes", true], ["No", false]];
+    for (const [label, value] of names) {
+      const o = el("div", "option" + (value === choice ? " on" : ""), label + (!p.labels && value === p.default ? "  (default)" : ""));
+      o.tabIndex = 0;
+      o.onclick = () => { choice = value; for (const x of opts.children) x.classList.toggle("on", x === o); if (pv) showPreview(pv, p.previews[value ? 0 : 1]); };
+      o.ondblclick = () => answer();
+      opts.appendChild(o);
+    }
+    if (pv) { const sp = el("div", "split"); sp.append(opts, pv.box); main.appendChild(sp); showPreview(pv, p.previews[choice ? 0 : 1]); }
+    else main.appendChild(opts);
+  } else if (p.kind === "sources") {
+    main.appendChild(el("div", "about", "Please point MSF to the locations of the games you want to import assets from. If you have other OpenRAC Ratchet installs, MSF may have found them and filled these path boxes itself. If one is empty, it will be skipped, so please be sure to fill the path box or Browse if you want the content from that game."));
+    for (const b of p.boxes) {
+      const d = el("div", "src"), line = el("div", "line"), f = el("input"), br = el("button", "small", "Browse"), note = el("div", "note");
+      f.type = "text"; f.value = (p.values || {})[b.key] || ""; f.dataset.key = b.key; f.spellcheck = false;
+      f.placeholder = b.kind === "file" ? "Its disc image (.iso)" : "A folder";
+      const judge = async () => {
+        const r = await call("/check", { key: b.key, value: f.value });
+        const st = !r ? "bad" : r.ok === null ? "empty" : r.ok ? "ok" : "bad";
+        f.className = st; note.className = "note " + st; note.textContent = r ? r.note : "";
+      };
+      let t = null;
+      f.oninput = () => { clearTimeout(t); t = setTimeout(judge, 450); };
+      br.onclick = async () => { const got = await pick(b.kind, b.title, f.value); if (got) { f.value = got; judge(); } };
+      line.append(f, br);
+      d.append(el("h3", "", b.title), el("div", "about", b.about), line, note);
+      main.appendChild(d);
+      judge();
+    }
+  } else if (p.kind === "ticks") {
+    ticked = new Set(p.ticked);
+    const tools = el("div", "tools"), all = el("button", "small", "All"), none = el("button", "small", "None");
+    const list = el("div", "list");
+    const paint = () => { for (const r of list.children) r.classList.toggle("on", ticked.has(r.dataset.k)); };
+    all.onclick = () => { ticked = new Set(p.entries.map((e) => e[0])); paint(); };
+    none.onclick = () => { ticked.clear(); paint(); };
+    tools.append(all, none);
+    const pv = p.preview ? previewPane() : null;
+    for (const [k, line, pid] of p.entries) {
+      const r = el("div", "row"); r.dataset.k = k; r.tabIndex = 0;
+      r.append(el("span", "box"), el("span", "", line));
+      r.onclick = () => { ticked.has(k) ? ticked.delete(k) : ticked.add(k); paint(); if (pv) showPreview(pv, pid, line); };
+      r.onkeydown = (e) => { if (e.key === " ") { e.preventDefault(); r.onclick(); } };
+      if (pv) { r.onfocus = () => showPreview(pv, pid, line); r.onmouseenter = () => showPreview(pv, pid, line); }
+      list.appendChild(r);
+    }
+    paint();
+    main.append(tools);
+    if (pv) { const sp = el("div", "split"); sp.append(list, pv.box); main.appendChild(sp); showPreview(pv, p.entries.length ? p.entries[0][2] : null, p.entries.length ? p.entries[0][1] : ""); }
+    else main.appendChild(list);
+  } else if (p.kind === "folder") {
+    main.appendChild(el("div", "question", p.about));
+    const f = el("input"); f.type = "text"; f.id = "folder"; f.placeholder = "A folder with your disc images (.iso) and packs (.zip, .rar)";
+    const tools = el("div", "tools"), browse = el("button", "small", "Browse...");
+    browse.onclick = async () => { const got = await pick("folder", "Your Model Swap Framework folder", f.value); if (got) f.value = got; };
+    tools.appendChild(browse);
+    main.append(f, tools, el("div", "hint", "Leave it empty to go on without one."));
+  } else if (p.kind === "info") {
+    next.textContent = p.step === 1 ? "Start" : "Next";
+  } else if (p.kind === "working") {
+    main.innerHTML = "";
+    main.append(el("div", "busy"), el("pre", "log"));
+    next.disabled = true;
+  } else if (p.kind === "done" || p.kind === "message") {
+    next.textContent = p.button || "Close";
+    if (p.extra) {
+      const x = el("button", "btn", p.extra);
+      x.style.marginTop = "14px";
+      x.onclick = async () => { x.disabled = true; await call("/extra", {}); };
+      main.appendChild(x);
+    }
+  } else {
+    main.appendChild(el("div", "busy"));
+    next.disabled = true;
+  }
+  const first = main.querySelector(".option.on, .row, input");
+  if (first) setTimeout(() => first.focus({ preventScroll: true }), 30);
+}
+
+async function answer() {
+  if (!page || sending) return;
+  if (page.kind === "done" || page.kind === "message") { await call("/quit", {}); document.body.innerHTML = "<p style='margin:auto'>You can close this tab.</p>"; return; }
+  if (page.state !== "questions") return;
+  let value = null;
+  if (page.kind === "yes_no") value = choice;
+  else if (page.kind === "ticks") value = [...ticked];
+  else if (page.kind === "folder") value = ($("folder").value || "").trim();
+  else if (page.kind === "sources") { value = {}; for (const f of document.querySelectorAll(".src input")) value[f.dataset.key] = f.value.trim(); }
+  else if (page.kind === "info") value = true;
+  else return;
+  sending = true; dir = 1; startMusic();
+  $("next").disabled = $("back").disabled = true; /* 3.6.1: answered; the next page comes when it's ready */
+  const ok = await call("/answer", { id: page.id, answer: value });
+  if (!ok) $("next").disabled = $("back").disabled = false;
+  sending = false;
+}
+async function goBack() {
+  if (!page || sending || page.state !== "questions" || !page.can_back) return;
+  sending = true; dir = -1;
+  $("next").disabled = $("back").disabled = true;
+  const ok = await call("/answer", { id: page.id, back: true });
+  if (!ok) $("next").disabled = $("back").disabled = false;
+  sending = false;
+}
+$("next").onclick = answer;
+$("back").onclick = goBack;
+
+async function poll() {
+  try {
+    const p = await call("/page?log=" + logAt);
+    if (p) {
+      if (!page || p.id !== page.id || p.kind !== page.kind) { page = p; show(p); if (p.kind === "working") logAt = 0; }
+      page.state = p.state;
+      if (p.log && p.log.length) {
+        const log = document.querySelector(".log");
+        if (log) { log.textContent += p.log.join(""); $("main").scrollTop = 1e9; }
+      }
+      logAt = p.log_at || logAt;
+      haveMusic = p.music || [];
+      if (musicWanted && !playing && haveMusic.includes("intro")) startMusic();
+    }
+  } catch (e) { /* the tool closed */ }
+  setTimeout(poll, page && page.kind === "working" ? 250 : 500);
+}
+poll();
+
+/* 3.6.0: the previews beside a list: an option's model from the player's own files (a small WebGL viewer of .glb
+   files: drag to turn it, the wheel to zoom), else the placeholder. Nothing is downloaded: the models are read from the
+   games OpenRAC set up on this computer. */
+const previewCache = new Map();
+function previewPane() {
+  const box = el("div", "pv");
+  return { box, id: undefined, view: null };
+}
+function placeholder(pv, text, soon = true) {
+  if (pv.view) { pv.view.stop(); pv.view = null; }
+  pv.box.innerHTML = "";
+  const ph = el("div", "ph"), img = el("img");
+  img.src = "/asset/ui/slim_eyes.png?k=" + KEY; img.alt = "";
+  img.onerror = () => img.remove();
+  if (text) ph.append(img, el("div", "", text));
+  if (soon) ph.append(el("div", "", "Preview coming soon"));
+  if (!text) ph.prepend(img);
+  pv.box.appendChild(ph);
+}
+async function showPreview(pv, pid, caption) {
+  if (pv.id === pid) return;
+  pv.id = pid;
+  if (!pid) return placeholder(pv);
+  let info = previewCache.get(pid);
+  if (!info) { info = await call("/preview?id=" + encodeURIComponent(pid)); if (!info || info.kind !== "wait") previewCache.set(pid, info); }
+  if (pv.id !== pid) return;
+  if (info && info.kind === "wait") { /* 3.9.2: being made from your disc: asked again each second */
+    placeholder(pv, "Making this preview from your disc...", false);
+    setTimeout(() => { if (pv.id === pid) { pv.id = null; showPreview(pv, pid, caption); } }, 1000);
+    return;
+  }
+  if (!info || info.kind !== "model") return placeholder(pv, info && info.title ? info.title : "");
+  if (!pv.view) {
+    pv.box.innerHTML = "";
+    const c = el("canvas"); pv.box.appendChild(c);
+    pv.view = Viewer(c);
+    if (!pv.view) return placeholder(pv, "This browser can't show models (no WebGL 2).");
+  }
+  let cap = pv.box.querySelector(".cap");
+  if (!cap) { cap = el("div", "cap"); pv.box.appendChild(cap); }
+  cap.textContent = "Loading...";
+  try { await pv.view.show(info.models); if (pv.id === pid) cap.textContent = info.title || caption || ""; }
+  catch (e) { if (pv.id === pid) placeholder(pv, "Couldn't read this model."); }
+}
+function Viewer(canvas) {
+  const gl = canvas.getContext("webgl2", { antialias: true, alpha: true, premultipliedAlpha: false });
+  if (!gl) return null;
+  /* 3.6.1: each model placed (w), its glow faces (g: _LIGHT_SLOT -2) in its glow colour as the game draws them (mode 1),
+     or all of it added in that colour (mode 2: a glow pass, as the pod's) */
+  const vs = `#version 300 es
+    in vec3 p; in vec3 n; in vec2 t; in vec4 c; in float g; uniform mat4 m; uniform mat4 w; uniform mat4 v; uniform mediump int mode;
+    out vec3 vn; out vec2 vt; out vec4 vc; out float vg;
+    void main() { gl_Position = m * w * vec4(p, 1.0); vn = mat3(w) * n; vt = t; vc = c; vg = g;
+      if (mode == 3) { vec3 e = normalize(mat3(v) * normalize(vn)); vt = vec2(e.x * 0.5 + 0.5, 0.5 + e.y * 0.5); } }`;
+  const fs = `#version 300 es
+    precision mediump float; in vec3 vn; in vec2 vt; in vec4 vc; in float vg; uniform sampler2D tex; uniform float cut;
+    uniform vec3 light; uniform mediump int mode; uniform vec3 glow; out vec4 o;
+    void main() { if (mode == 3) { vec4 s = texture(tex, vt); o = vec4(s.rgb * 0.875, s.a); return; }
+      vec4 a = (cut > 0.4 ? textureLod(tex, vt, 0.0) : texture(tex, vt)) * vc; if (a.a < cut) discard;
+      if (mode == 2 || (mode == 1 && vg > 0.5)) { o = vec4(min(a.rgb * glow, vec3(1.0)), a.a); return; }
+      float l = 0.55 + 0.5 * max(dot(normalize(vn), light), 0.0); o = vec4(a.rgb * l, a.a); }`;
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+  gl.bindAttribLocation(prog, 0, "p"); gl.bindAttribLocation(prog, 1, "n"); gl.bindAttribLocation(prog, 2, "t"); gl.bindAttribLocation(prog, 3, "c"); gl.bindAttribLocation(prog, 4, "g");
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
+  const U = (n) => gl.getUniformLocation(prog, n);
+  const white = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, white); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+  let parts = [], center = [0, 0, 0], radius = 1, yaw = 0.5, pitch = 0.12, zoom = 1, raf = 0, alive = true, drag = null, lastMove = 0;
+  const pics = new Map();
+  async function picture(url) {
+    if (pics.has(url)) return pics.get(url);
+    const job = (async () => {
+      const r = await fetch(url, { headers: { "X-Key": KEY } });
+      if (!r.ok) return white;
+      const bmp = await createImageBitmap(await r.blob());
+      const tx = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tx);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      return tx;
+    })();
+    pics.set(url, job);
+    return job;
+  }
+  function accessor(doc, bin, i, want) {
+    const a = doc.accessors[i], v = doc.bufferViews[a.bufferView], n = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type];
+    const T = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array }[a.componentType];
+    const stride = v.byteStride || n * T.BYTES_PER_ELEMENT, off = (v.byteOffset || 0) + (a.byteOffset || 0);
+    const out = new (want || Float32Array)(a.count * n), dv = new DataView(bin.buffer, bin.byteOffset);
+    const get = { 5120: (o) => dv.getInt8(o), 5121: (o) => dv.getUint8(o), 5122: (o) => dv.getInt16(o, true), 5123: (o) => dv.getUint16(o, true),
+      5125: (o) => dv.getUint32(o, true), 5126: (o) => dv.getFloat32(o, true) }[a.componentType];
+    const scale = a.normalized ? { 5120: 127, 5121: 255, 5122: 32767, 5123: 65535 }[a.componentType] || 1 : 1;
+    for (let k = 0; k < a.count; k++) for (let j = 0; j < n; j++) out[k * n + j] = get(off + k * stride + j * T.BYTES_PER_ELEMENT) / scale;
+    return { data: out, n };
+  }
+  async function load(url, swap) {
+    const r = await fetch(url, { headers: { "X-Key": KEY } });
+    if (!r.ok) throw new Error("no model");
+    const buf = await r.arrayBuffer(), dv = new DataView(buf);
+    if (dv.getUint32(0, true) !== 0x46546c67) throw new Error("not a .glb");
+    const jl = dv.getUint32(12, true), doc = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jl)));
+    const base = url.slice(0, url.lastIndexOf("/") + 1), out = [];
+    let bin;
+    const ext = (doc.buffers || [])[0] && doc.buffers[0].uri;  /* 3.9.1: its data in a .bin beside it (the ships') */
+    if (ext) {
+      const rb = await fetch(new URL(ext, location.origin + base).pathname, { headers: { "X-Key": KEY } });
+      if (!rb.ok) throw new Error("no data");
+      bin = new Uint8Array(await rb.arrayBuffer());
+    } else bin = new Uint8Array(buf, 20 + jl + 8, dv.getUint32(20 + jl, true));
+    const skin = (doc.skins || [])[0], up = {};  /* a node's parent */
+    (doc.nodes || []).forEach((nd, i) => (nd.children || []).forEach((c) => { up[c] = i; }));
+    const chain = (j) => { /* the skin's joints from j up to its root */
+      const got = [];
+      if (!skin) return got;
+      for (let nd = skin.joints[j]; nd !== undefined; nd = up[nd]) { const k = skin.joints.indexOf(nd); if (k >= 0) got.push(k); }
+      return got;
+    };
+    for (const mesh of doc.meshes || []) for (const pr of mesh.primitives) {
+      const mat = pr.material !== undefined ? doc.materials[pr.material] : {};
+      const at = pr.attributes, P = accessor(doc, bin, at.POSITION);
+      const N = at.NORMAL !== undefined ? accessor(doc, bin, at.NORMAL) : null, Tc = at.TEXCOORD_0 !== undefined ? accessor(doc, bin, at.TEXCOORD_0) : null;
+      const C = at.COLOR_0 !== undefined ? accessor(doc, bin, at.COLOR_0) : null;
+      const I = pr.indices !== undefined ? accessor(doc, bin, pr.indices, Uint32Array).data : null;
+      const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+      const put = (loc, arr, n, dflt) => {
+        if (!arr) { gl.disableVertexAttribArray(loc); gl.vertexAttrib4f(loc, ...dflt); return; }
+        const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, gl.FLOAT, false, 0, 0);
+      };
+      put(0, P.data, 3); put(1, N && N.data, 3, [0, 0, 1, 0]); put(2, Tc && Tc.data, 2, [0, 0, 0, 0]);
+      let cols = null;
+      if (C) { cols = new Float32Array(P.data.length / 3 * 4); for (let k = 0; k < cols.length / 4; k++) for (let j = 0; j < 4; j++) cols[k * 4 + j] = j < C.n ? Math.min(1, C.data[k * C.n + j] * 2) : 1; }
+      put(3, cols, 4, [1, 1, 1, 1]);
+      const S = at._LIGHT_SLOT !== undefined ? accessor(doc, bin, at._LIGHT_SLOT) : null;
+      let gf = null;
+      if (S) { gf = new Float32Array(P.data.length / 3); for (let k = 0; k < gf.length; k++) gf[k] = S.data[k * S.n] < -1.5 ? 1 : 0; }
+      put(4, gf, 1, [0, 0, 0, 0]);
+      let joint = 0;
+      if (at.JOINTS_0 !== undefined && at.WEIGHTS_0 !== undefined) { /* its first vertex's strongest joint */
+        const J = accessor(doc, bin, at.JOINTS_0), W = accessor(doc, bin, at.WEIGHTS_0);
+        for (let c = 1; c < 4; c++) if (W.data[c] > W.data[joint]) joint = c;
+        joint = J.data[joint];
+      }
+      let count = P.data.length / 3;
+      if (I) { const b = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, I, gl.STATIC_DRAW); count = I.length; }
+      gl.bindVertexArray(null);
+      let tex = white;
+      const ti = mat.pbrMetallicRoughness && mat.pbrMetallicRoughness.baseColorTexture;
+      if (ti && doc.textures[ti.index] && doc.images[doc.textures[ti.index].source]) {
+        const img = doc.images[doc.textures[ti.index].source];
+        let u = img.uri;
+        if (u && swap) { const i = u.lastIndexOf("/") + 1; if (swap[u.slice(i)]) u = u.slice(0, i) + swap[u.slice(i)]; } /* 3.9.2 */
+        if (u) tex = await picture(new URL(u, location.origin + base).pathname);
+      }
+      let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (let k = 0; k < P.data.length; k += 3) for (let j = 0; j < 3; j++) { lo[j] = Math.min(lo[j], P.data[k + j]); hi[j] = Math.max(hi[j], P.data[k + j]); }
+      out.push({ vao, count, indexed: !!I, tex, cut: mat.alphaMode === "MASK" ? 0.5 : 0.02, blend: mat.alphaMode === "BLEND", lo, hi,
+        chain: chain(joint), metal: (mat.name || "").startsWith("metal_") });
+    }
+    return out;
+  }
+  function frame() {
+    if (!alive) return;
+    const w = canvas.clientWidth * devicePixelRatio | 0, h = canvas.clientHeight * devicePixelRatio | 0;
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    if (!drag && performance.now() - lastMove > 2500) yaw += 0.006; /* a slow turn until it's touched */
+    gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST); gl.useProgram(prog);
+    const fv = 0.62, fh = 2 * Math.atan(Math.tan(fv / 2) * w / Math.max(h, 1)); /* fitted to the narrower side */
+    const d = radius * 1.08 / Math.sin(Math.min(fv, fh) / 2) / zoom, cp = Math.cos(pitch), eye = [center[0] + d * Math.cos(yaw) * cp, center[1] + d * Math.sin(yaw) * cp, center[2] + d * Math.sin(pitch)];
+    const view = look(eye, center), m = mul(persp(fv, w / Math.max(h, 1), d * 0.05, d * 4 + radius * 4), view);
+    gl.uniformMatrix4fv(U("m"), false, m);
+    const lx = eye[0] - center[0], ly = eye[1] - center[1], lz = eye[2] - center[2] + radius, ll = Math.hypot(lx, ly, lz);
+    gl.uniform3f(U("light"), lx / ll, ly / ll, lz / ll);
+    const now = performance.now() / 1000;
+    gl.uniformMatrix4fv(U("v"), false, view);
+    /* solid, see-through, added, then the shine (metal_* materials: the game's metal packets, a sphere map from the
+       normal the camera sees, blended over, a little nearer; OpenRAC's mesh.vert) */
+    for (const pass of [0, 1, 2, 3]) {
+      if (pass === 0) { gl.disable(gl.BLEND); gl.depthMask(true); }
+      else { gl.enable(gl.BLEND); gl.depthMask(false); gl.blendFunc(gl.SRC_ALPHA, pass === 2 ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA); }
+      if (pass === 3) { gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -4); } else gl.disable(gl.POLYGON_OFFSET_FILL);
+      for (const q of parts) {
+        const sp = q.spec || {};
+        if ((q.metal ? 3 : sp.add ? 2 : q.blend ? 1 : 0) !== pass) continue;
+        let a = 0;
+        for (const j of q.chain) a += ((sp.spin || {})[j] || 0) * now;
+        const k = sp.scale || 1, o = sp.at || [0, 0, 0], c = Math.cos(a) * k, s = Math.sin(a) * k;
+        const f = sp.mirror ? -1 : 1; /* 3.9.2: a pair's twin, mirrored across y */
+        gl.uniformMatrix4fv(U("w"), false, [c, s, 0, 0, -s * f, c * f, 0, 0, 0, 0, k, 0, o[0], o[1], o[2], 1]);
+        const gw = sp.glow;
+        let col = [1, 1, 1];
+        if (gw) { const f = gw.pulse ? (gw.pulse[0] + gw.pulse[1] * Math.sin(gw.pulse[2] * now)) / (gw.div || 1) : 1; col = gw.rgb.map((v) => v * f); }
+        gl.uniform1i(U("mode"), q.metal ? 3 : sp.add ? 2 : gw ? 1 : 0); gl.uniform3f(U("glow"), col[0], col[1], col[2]);
+        gl.bindVertexArray(q.vao); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, q.tex);
+        gl.uniform1f(U("cut"), q.cut);
+        if (q.indexed) gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, 0); else gl.drawArrays(gl.TRIANGLES, 0, q.count);
+      }
+    }
+    gl.depthMask(true); gl.disable(gl.POLYGON_OFFSET_FILL);
+    raf = requestAnimationFrame(frame);
+  }
+  function persp(f, a, n, fa) { const t = 1 / Math.tan(f / 2); return [t / a, 0, 0, 0, 0, t, 0, 0, 0, 0, (fa + n) / (n - fa), -1, 0, 0, 2 * fa * n / (n - fa), 0]; }
+  function look(e, c) { /* the game's z is up */
+    let z = [e[0] - c[0], e[1] - c[1], e[2] - c[2]]; const zl = Math.hypot(...z); z = z.map((v) => v / zl);
+    let x = [-z[1], z[0], 0]; const xl = Math.hypot(...x) || 1; x = x.map((v) => v / xl);
+    const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
+    return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -(x[0] * e[0] + x[1] * e[1] + x[2] * e[2]), -(y[0] * e[0] + y[1] * e[1] + y[2] * e[2]), -(z[0] * e[0] + z[1] * e[1] + z[2] * e[2]), 1];
+  }
+  function mul(a, b) { const o = new Array(16).fill(0); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) o[j * 4 + i] += a[k * 4 + i] * b[j * 4 + k]; return o; }
+  canvas.addEventListener("pointerdown", (e) => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); lastMove = performance.now(); });
+  canvas.addEventListener("pointermove", (e) => { if (!drag) return; yaw -= (e.clientX - drag[0]) * 0.01; pitch = Math.max(-1.2, Math.min(1.2, pitch + (e.clientY - drag[1]) * 0.01)); drag = [e.clientX, e.clientY]; lastMove = performance.now(); });
+  canvas.addEventListener("pointerup", () => { drag = null; lastMove = performance.now(); });
+  canvas.addEventListener("wheel", (e) => { e.preventDefault(); zoom = Math.max(0.5, Math.min(4, zoom * (e.deltaY < 0 ? 1.1 : 0.9))); lastMove = performance.now(); }, { passive: false });
+  raf = requestAnimationFrame(frame);
+  return {
+    async show(models) {
+      const got = [];
+      for (const m of models) {
+        const spec = typeof m === "string" ? { url: m } : m;
+        for (const q of await load(spec.url, spec.swap)) { q.spec = spec; got.push(q); }
+      }
+      let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (const q of got) {
+        const sp = q.spec, k = sp.scale || 1, o = sp.at || [0, 0, 0], a = q.lo.slice(), b = q.hi.slice();
+        if (q.chain.some((j) => (sp.spin || {})[j])) { const r = Math.max(-a[0], -a[1], b[0], b[1]); a[0] = a[1] = -r; b[0] = b[1] = r; }
+        if (sp.mirror) { const y = a[1]; a[1] = -b[1]; b[1] = -y; }
+        for (let j = 0; j < 3; j++) { lo[j] = Math.min(lo[j], a[j] * k + o[j]); hi[j] = Math.max(hi[j], b[j] * k + o[j]); }
+      }
+      parts = got; center = lo.map((v, j) => (v + hi[j]) / 2); radius = Math.max(0.01, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2); zoom = 1;
+    },
+    stop() { alive = false; cancelAnimationFrame(raf); },
+  };
+}
+
+/* keys, swipes, a controller */
+document.addEventListener("keydown", (e) => {
+  if (browsing) { /* 3.9.1: Browse's list */
+    if (e.key === "Escape" || (e.key === "Backspace" && e.target.tagName !== "INPUT")) { e.preventDefault(); browsing.cancel(); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const its = [...browsing.box.querySelectorAll(".it[tabindex]")];
+      if (!its.length) return;
+      e.preventDefault();
+      const i = Math.max(0, Math.min(its.length - 1, its.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1)));
+      its[i].focus();
+    }
+    return;
+  }
+  if (e.target && e.target.tagName === "INPUT" && e.key !== "Enter") return;
+  if (e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); if (e.key === "Enter" && page && page.kind === "yes_no" && document.activeElement.classList.contains("option")) document.activeElement.click(); answer(); }
+  else if (e.key === "ArrowLeft" || e.key === "Backspace") { e.preventDefault(); goBack(); }
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    const items = [...document.querySelectorAll(".option, .row")];
+    if (!items.length) return;
+    e.preventDefault();
+    let i = items.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1);
+    i = Math.max(0, Math.min(items.length - 1, i));
+    items[i].focus();
+    if (items[i].classList.contains("option")) items[i].click();
+  }
+});
+let touchX = null;
+document.addEventListener("touchstart", (e) => { touchX = e.touches[0].clientX; }, { passive: true });
+document.addEventListener("touchend", (e) => {
+  if (touchX === null) return;
+  const dx = e.changedTouches[0].clientX - touchX; touchX = null;
+  if (browsing) return;
+  if (dx < -70) answer(); else if (dx > 70) goBack();
+});
+const padWas = {};
+function pads() {
+  for (const g of navigator.getGamepads ? navigator.getGamepads() : []) {
+    if (!g) continue;
+    const b = (i) => g.buttons[i] && g.buttons[i].pressed, was = padWas[g.index] || {};
+    const now = { a: b(0), b: b(1), x: b(2), up: b(12) || g.axes[1] < -.6, down: b(13) || g.axes[1] > .6, l: b(14), r: b(15) };
+    const press = (k) => now[k] && !was[k];
+    if (browsing) { /* 3.9.1: Browse's list: A opens or picks, B cancels */
+      if (press("a") && document.activeElement && document.activeElement.classList.contains("it")) document.activeElement.click();
+      if (press("b")) browsing.cancel();
+      if (press("down") || press("up")) document.dispatchEvent(new KeyboardEvent("keydown", { key: press("down") ? "ArrowDown" : "ArrowUp" }));
+      padWas[g.index] = now;
+      continue;
+    }
+    if (press("a")) { const f = document.activeElement; if (f && f.classList.contains("row")) f.click(); else answer(); }
+    if (press("r")) answer();
+    if (press("b") || press("l")) goBack();
+    if (press("down") || press("up")) document.dispatchEvent(new KeyboardEvent("keydown", { key: press("down") ? "ArrowDown" : "ArrowUp" }));
+    padWas[g.index] = now;
+  }
+  requestAnimationFrame(pads);
+}
+requestAnimationFrame(pads);
+
+/* the Ship Shack's music: the intro once, then its loop (a browser plays sound only after a click or key) */
+let audio = null, playing = false, musicWanted = true, haveMusic = [];
+try { musicWanted = localStorage.getItem("msf-music") !== "off"; } catch (e) { }
+$("music").classList.toggle("off", !musicWanted);
+$("music").onclick = () => {
+  musicWanted = !musicWanted;
+  try { localStorage.setItem("msf-music", musicWanted ? "on" : "off"); } catch (e) { }
+  $("music").classList.toggle("off", !musicWanted);
+  if (!musicWanted && audio) { audio.close(); audio = null; playing = false; } else startMusic();
+};
+document.addEventListener("pointerdown", () => startMusic(), { once: true });
+async function buffer(name) {
+  const r = await fetch("/music/" + name, { headers: { "X-Key": KEY } });
+  return r.ok ? audio.decodeAudioData(await r.arrayBuffer()) : null;
+}
+async function startMusic() {
+  if (!musicWanted || playing || !haveMusic.includes("intro")) return;
+  playing = true;
+  try {
+    audio = new (window.AudioContext || window.webkitAudioContext)();
+    const gain = audio.createGain(); gain.gain.value = 0.55; gain.connect(audio.destination);
+    const intro = await buffer("intro");
+    let at = audio.currentTime + 0.05;
+    if (intro) { const s = audio.createBufferSource(); s.buffer = intro; s.connect(gain); s.start(at); at += intro.duration; }
+    const wait = async () => {
+      while (!haveMusic.includes("loop")) await new Promise((r) => setTimeout(r, 500));
+      if (!audio) return;
+      const loop = await buffer("loop");
+      if (!loop || !audio) return;
+      const s = audio.createBufferSource(); s.buffer = loop; s.loop = true; s.connect(gain);
+      s.start(Math.max(at, audio.currentTime + 0.05));
+    };
+    wait();
+  } catch (e) { playing = false; }
+}
+</script>
+</body>
+</html>

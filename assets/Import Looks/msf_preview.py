@@ -60,6 +60,11 @@ def _picture(disc, version, n, cls):
     src = Source()
     src.disc, src.version = disc, version
     lv = level.load_wad_level(src, {"id": w[2], "slot": n, "level": {"lba": lba, "header": header}})
+    return _class_picture(lv, cls, f"preview level {n}")
+
+
+def _class_picture(lv, cls, where):
+    """(width, height, RGBA) of class cls's first texture on a loaded level."""
     for entry in lv.table(0x18, 32):
         if struct.unpack("<ii", entry[:8])[1] == cls:
             t = lv.textures[("moby", next(s for s in entry[16:32] if s != 255))]
@@ -69,7 +74,36 @@ def _picture(disc, version, n, cls):
                 k = 4 * ((i & 0xE7) | ((i & 8) << 1) | ((i & 16) >> 1))
                 rgba += bytes((pal[k], pal[k + 1], pal[k + 2], min(255, pal[k + 3] * 255 // 128)))
             return t.width, t.height, bytes(rgba)
-    raise ValueError(f"class {cls} not on preview level {n}")
+    raise ValueError(f"class {cls} not on {where}")
+
+
+def pictures(preview_iso, release_iso):
+    """3.9.1, for the installer's page: {(class, "preview" or "release"): PNG} of the ammo crate and ammo drop, the
+    preview disc's and a release disc's (its first level with them: the pictures are the same in every level)."""
+    import wads
+    import level
+    from disc import Disc
+    disc = Disc(Path(preview_iso))
+    version = dataclasses.replace(wads.RAC2_PAL, hero_packs=0, item_banks=0, flights=0, flight_count=0)
+    out = {}
+    for cls, (_, n, _, _, _) in PICTURES.items():
+        out[(cls, "preview")] = _png(*_picture(disc, version, n, cls))
+    if release_iso:
+        disc = Disc(Path(release_iso))
+        src = wads.WadDisc(disc, wads.identify(disc))
+        for e in src.levels():
+            if len(out) == 4:
+                break
+            if "level" not in e:
+                continue
+            try:
+                lv = level.load_wad_level(src, src.level(e["id"]))
+                for cls in PICTURES:
+                    if (cls, "release") not in out:
+                        out[(cls, "release")] = _png(*_class_picture(lv, cls, "a level"))
+            except (ValueError, KeyError, StopIteration):
+                continue
+    return out
 
 
 def _png(w, h, rgba):
