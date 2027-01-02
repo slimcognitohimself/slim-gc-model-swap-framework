@@ -103,7 +103,10 @@ Armors from Slim's Customs packs join either table based on their protection; if
 Electrosteel, then purchasing Electrosteel will also give you your custom armor - This is how Going Commando and UYA treat armor,
 and MSF keeps that same logic.
 
-**How to use:**
+----------
+
+**HOW TO USE:**
+
 When you install the mod, you aren't quite ready to play just yet.
 
 Once you launch the game with the mod switched on, you'll be greeted with a browser window that will run MSF's installer. 
@@ -119,6 +122,9 @@ to get those onto your system yourself. However you do so is up to you.
 Once you've selected any options you want in the installer, it will begin importing. The installer prints everything it's doing
 live, and it will tell you when it's finished and it's safe to close. Once closed, relaunch your game, and enjoy!
 
+----------
+
 Model Swap Framework is one of the biggest and most complex OpenRAC mods out there, and is being worked on all the time,
 but if you do find any bugs or have any issues please make note of them, save your logs, and let me know in the official
-OpenRAC Discord server in the Model Swap Framework mod-discussions tab at https://discord.com/channels/1552943308412686476/1574939175029838096
+OpenRAC Discord server in the Model Swap Framework mod-discussions tab at 
+https://discord.com/channels/1552943308412686476/1574939175029838096
